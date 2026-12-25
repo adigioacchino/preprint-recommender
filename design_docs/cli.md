@@ -11,7 +11,7 @@ Registers a single Commander command `preprint-recommender run`:
 1. **Config & validation:** Loads and merges config via [`getConfig`](../src/services/config-loader.ts), parses `lookBackDays` (default `"1"`), `offsetDays` (default `"7"`), `maxResults` (default `"2000"`), and `embeddingModel` (default [`DEFAULT_EMBEDDING_MODEL`](./services/embedder.md) = `"gemini-embedding-2"`). Exits with code `1` if `seedFolder` is missing or if both `arxivCategories` and `biorxivCategories` are empty/unset.
 2. **Stage 1 — Fetch papers:** Logs the local `yyyy-mm-dd` date range from [`getPreprintDateRange`](./utils/date.md), calls [`fetchRecentPapersArxiv`](./services/arxiv.md), then pushes results from [`fetchRecentPapersBiorxiv`](./services/biorxiv.md).
 3. **Stage 2 — Load seed papers:** Calls [`loadSeedPapers`](./services/load-seed-papers.md).
-4. **Stage 3 — Embed papers:** Logs the active model and batch size (`20`), shares a single rolling 60-second `TpmWindowEntry[]` across preprint and seed calls, and embeds preprints then seed papers in batches via [`embedPapers`](./services/embedder.md) with `cli-progress` bars. Prints an `Embedding summary:` line reporting total papers, batches, estimated total tokens, peak estimated tokens/min, and rate-limit retries; emits a `> **Warning (30k TPM / rate-limit check):**` blockquote whenever estimated throughput crosses `30,000` TPM or any HTTP 429 rate-limit error occurs.
+4. **Stage 3 — Embed papers:** Logs the active model and batch size (`20`), shares a single rolling 60-second `TpmWindowEntry[]` across preprint and seed calls, and embeds preprints then seed papers in batches via [`embedPapers`](./services/embedder.md) with `cli-progress` bars. Prints a single `Embedding summary:` line reporting total papers, batches, estimated total tokens, peak estimated tokens/min, pacing wait time, total retries broken down into RPM and TPM counts, and retry wait time.
 5. **Stage 4 — Match & print report:** Computes the global threshold via [`getSimilarityThreshold`](./services/similarity.md), matches preprints with `similarity >= threshold`, rescales similarity to a `0–100%` score:
    ```ts
    ((result.similarity - similarityThreshold) / (1 - similarityThreshold)) * 100
@@ -35,7 +35,7 @@ No library exports. Exposes the `preprint-recommender` binary (`run` subcommand)
 
 - **Stdout Markdown contract:** Printing clean Markdown directly to stdout decouples recommendation logic from email delivery; [`.github/workflows/reusable-preprint-recommender.yml`](../.github/workflows/reusable-preprint-recommender.yml) simply captures stdout into `report.txt` and converts it to HTML email.
 - **Rescaled 0–100% score:** Makes match strength above threshold easier for readers to scan than raw cosine similarity values clustered near e.g. `0.78–0.86`.
-- **Batched embedding with TPM visibility:** Groups up to 20 papers per call to reduce RPD usage and surfaces estimated peak TPM and actual rate-limit retries directly in the emailed report.
+- **Compact embedding summary:** Reports pacing time and separate RPM/TPM retry counts in a single line without emitting noisy warning blockquotes for routine Free Tier pacing.
 
 ## Dependencies & Callers
 
