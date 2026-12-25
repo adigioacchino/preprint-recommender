@@ -25,7 +25,7 @@ Shared HTTP fetch wrapper providing `response.ok` validation, per-attempt timeou
 
 ## Main Design Choices & Trade-offs
 
-- **Fail loudly after bounded retries:** Solves Issue #1 by preventing silent empty runs while still absorbing transient arXiv/bioRxiv hiccups, rate limits, and timeouts.
+- **Fail loudly after bounded retries:** Prevents silent empty runs while still absorbing transient arXiv/bioRxiv hiccups, rate limits, and timeouts.
 - **Fail fast on non-retryable 4xx errors:** Avoids wasting time retrying malformed queries (`400`, `404`, etc.).
 - **Respect `Retry-After` capped at 60s:** Honors server guidance on `429`/`503` without letting a misbehaving header stall a CI workflow indefinitely.
 - **Cancel unread bodies on failed responses:** Releases sockets cleanly before retrying or throwing.

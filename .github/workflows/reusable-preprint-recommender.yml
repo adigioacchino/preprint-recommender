@@ -7,10 +7,13 @@ on:
         description: "API key for Google Generative AI"
         required: true
       EMAIL_USERNAME:
-        description: "Email username for sending reports"
+        description: "Email username (sender address) for sending reports"
         required: false
       EMAIL_PASSWORD:
         description: "Email password for sending reports"
+        required: false
+      EMAIL_RECIPIENT:
+        description: "Email address to receive reports (defaults to EMAIL_USERNAME if not set)"
         required: false
 
 jobs:
@@ -68,7 +71,7 @@ jobs:
           username: ${{ secrets.EMAIL_USERNAME }}
           password: ${{ secrets.EMAIL_PASSWORD }}
           subject: "Daily Preprint Recommender Report"
-          to: ${{ secrets.EMAIL_USERNAME }}
+          to: ${{ secrets.EMAIL_RECIPIENT || secrets.EMAIL_USERNAME }}
           from: "GitHub Actions <${{ secrets.EMAIL_USERNAME }}>"
           html_body: file://${{ github.workspace }}/report.txt
           convert_markdown: true
