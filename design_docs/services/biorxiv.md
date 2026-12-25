@@ -8,17 +8,17 @@ Fetches recent preprints from one or more bioRxiv categories using the bioRxiv R
 
 1. **`fetchRecentPapersBiorxivCategory`:** Normalizes spaces and hyphens in `category` to underscores (`replace(/[\s-]/g, "_")`).
 2. Obtains `[startDay, endDay]` from [`getPreprintDateRange`](../utils/date.md) and manually formats both as local `yyyy-mm-dd` strings (avoiding UTC day shifts from `toISOString()`).
-3. Queries `https://api.biorxiv.org/details/biorxiv/{startDayStr}/{endDayStr}?category={category}` and reads `totalResults = data.messages[0].total`.
-4. Maps each item into `PreprintPaper` (`authors` split on `"; "`, `published = new Date(item.date)`, `link = https://www.biorxiv.org/content/{doi}v{version}`).
-5. Paginates via `while (fetchedPapers.length < totalResults)` requesting `/{cursor}` (`fetchedPapers.length`) because bioRxiv returns at most 100 items per page.
+3. Queries `https://api.biorxiv.org/details/biorxiv/{startDayStr}/{endDayStr}?category={category}` via [`fetchWithRetry`](../utils/fetch.md), validates `data.messages[0]`, and returns `[]` safely when `status === "no posts found"` or `total === 0`.
+4. Validates `total` and `data.collection`, then maps each item via local helper `mapBiorxivItem` into `PreprintPaper` (`authors` split on `"; "`, `published = new Date(item.date)`, `link = https://www.biorxiv.org/content/{doi}v{version}`).
+5. Paginates via `while (fetchedPapers.length < totalResults)` requesting `/{cursor}` (`fetchedPapers.length`) with [`fetchWithRetry`](../utils/fetch.md), validates `pagedData.collection`, and breaks cleanly if a page returns an empty array.
 6. **`fetchRecentPapersBiorxiv`:** Loops sequentially over `categories`, optionally deduplicates by `paper.link`, and logs the total count.
 
 ## Key Exports
 
 | Function | Parameters & Defaults | Returns | Error Behavior |
 |---|---|---|---|
-| `fetchRecentPapersBiorxivCategory` | `category: string`, `lookBackDays = 1`, `offsetDays = 7`, `verbose = false` | `Promise<PreprintPaper[]>` | Catches all errors, logs via `console.error`, and returns `[]`. |
-| `fetchRecentPapersBiorxiv` | `categories: string[]`, `lookBackDays = 1`, `offsetDays = 7`, `dropDuplicatePapers = true`, `verbose = false` | `Promise<PreprintPaper[]>` | Delegates per-category; returns concatenated (optionally deduplicated) array. |
+| `fetchRecentPapersBiorxivCategory` | `category: string`, `lookBackDays = 1`, `offsetDays = 7`, `verbose = false` | `Promise<PreprintPaper[]>` | Throws `HttpError` / `Error` on HTTP, network, timeout, or invalid JSON failures; returns `[]` only for `"no posts found"` / `total === 0`. |
+| `fetchRecentPapersBiorxiv` | `categories: string[]`, `lookBackDays = 1`, `offsetDays = 7`, `dropDuplicatePapers = true`, `verbose = false` | `Promise<PreprintPaper[]>` | Delegates per-category and propagates errors; returns concatenated (optionally deduplicated) array. |
 
 ## Main Design Choices & Trade-offs
 
@@ -29,13 +29,11 @@ Fetches recent preprints from one or more bioRxiv categories using the bioRxiv R
 
 ## Dependencies & Callers
 
-- **Dependencies:** `PreprintPaper` ([`src/types.ts`](../../src/types.ts)), `getPreprintDateRange` ([`src/utils/date.ts`](../../src/utils/date.ts)), global `fetch`.
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/biorxiv.integration.test.ts`](../../tests/biorxiv.integration.test.ts).
+- **Dependencies:** `PreprintPaper` ([`src/types.ts`](../../src/types.ts)), `getPreprintDateRange` ([`src/utils/date.ts`](../../src/utils/date.ts)), `fetchWithRetry` ([`src/utils/fetch.ts`](../../src/utils/fetch.ts)).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/biorxiv.unit.test.ts`](../../tests/biorxiv.unit.test.ts) and [`tests/biorxiv.integration.test.ts`](../../tests/biorxiv.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 
-- **Issue #1 (no HTTP checks / silent failures):** Neither the initial `fetch` nor the paginated `fetch` checks `response.ok`, and the outer `try/catch` swallows all errors into `[]` — risking silent empty email reports.
-- **Issue #2 (untyped JSON response):** `data`, `pagedData`, and `item` are untyped (`any`).
-- **No delay between pages or categories:** Rapid pagination/category loops have no backoff or rate-limit pause.
-- **Zero-result edge case & loop termination:** Relies on `data.messages[0].total` and `data.collection` existing; if a page returns fewer items than expected (e.g., empty page while `fetchedPapers.length < totalResults`), the `while` loop would spin indefinitely.
+- **Issue #2 (untyped JSON response):** Response metadata (`data`, `pagedData`) is still untyped outside the local `BiorxivApiItem` mapping helper.
+- **No delay between pages or categories:** Rapid pagination/category loops have no pacing delay beyond retry backoff on transient errors.
 - **Date parsing consistency:** `new Date(item.date)` parses `YYYY-MM-DD` as UTC midnight, whereas the request range was computed in local time.

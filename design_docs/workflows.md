@@ -48,7 +48,7 @@ Triggered on every `push`:
 
 ## Known Limitations & Relevant Issues
 
-- **Issue #1 (silent fetch failures):** Because fetch errors currently return `[]` and the CLI exits `0`, `pipefail` does not catch API failures and the workflow still sends an empty report email.
+- **Issue #1 resolved:** Fetch failures now retry transient errors and throw out of the CLI (non-zero exit), so `set -o pipefail` fails the workflow instead of emailing an empty report.
 - **Issue #6 (fixed sender/recipient):** Both `to` and `from` are hardcoded to `EMAIL_USERNAME`, preventing the sender address from differing from the recipient.
 - **Checkout ref:** The reusable workflow checks out `adigioacchino/preprint-recommender` without pinning `ref`, so it runs the default branch (`main`) rather than the exact tag referenced by `uses: ...@v1`.
 - **Integration tests separated from CI:** Live tests (`tests/*.integration.test.ts`) run only via `npm run test:integration` so CI stays deterministic and avoids consuming Google GenAI quota; `embedder.integration.test.ts` also auto-mocks when `GENAI_API_KEY` is absent.
