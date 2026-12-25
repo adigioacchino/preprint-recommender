@@ -6,9 +6,9 @@ import {
 import { getPreprintDateRange } from "../src/utils/date.js";
 
 // Test params
-const OFFSET_DAYS = 4;
-const LOOKBACK_DAYS = 3;
-const MAX_RESULTS = 800;
+const OFFSET_DAYS = 2;
+const LOOKBACK_DAYS = 5;
+const MAX_RESULTS = 2000;
 
 describe("Arxiv Fetcher", () => {
   it.each([
@@ -52,11 +52,11 @@ describe("Arxiv Fetcher", () => {
           expect(paper.embedding).toBeUndefined();
           expect(Array.isArray(paper.authors)).toBe(true);
           expect(paper.published instanceof Date).toBe(true);
-          expect(paper.published.getDate()).toBeGreaterThanOrEqual(
-            paperStartDay.getDate()
+          expect(paper.published.getTime()).toBeGreaterThanOrEqual(
+            paperStartDay.getTime()
           );
-          expect(paper.published.getDate()).toBeLessThanOrEqual(
-            paperEndDay.getDate()
+          expect(paper.published.getTime()).toBeLessThanOrEqual(
+            paperEndDay.getTime()
           );
         }
       }
@@ -64,7 +64,7 @@ describe("Arxiv Fetcher", () => {
       // Sleep for 3 seconds to avoid hitting rate limits
       await new Promise((resolve) => setTimeout(resolve, 3000));
     },
-    10_000
+    30_000
   ); // Increase timeout for this test
 
   it("fetch papers from Arxiv [multiple categories]", async () => {
@@ -87,5 +87,5 @@ describe("Arxiv Fetcher", () => {
         ", "
       )}.`
     );
-  }, 20_000); // Increase timeout for this test
+  }, 60_000); // Increase timeout for this test
 });

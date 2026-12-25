@@ -108,7 +108,10 @@ By sticking to the default value of 7 days for `offsetDays`, we ensure that we a
 
 ## How to run tests
 
-To run the tests, you need to set up your environment with a Google GenAI API key.
+The test suite is split into two Vitest projects:
+
+- **Unit tests (`npm test`)** — fast, deterministic offline tests. No network access or API key is required. This is what CI runs on every push.
+- **Integration tests (`npm run test:integration`)** — live tests against arXiv, bioRxiv, and (when `GENAI_API_KEY` is set) Google GenAI.
 
 ### 1. Install dependencies
 
@@ -116,20 +119,27 @@ To run the tests, you need to set up your environment with a Google GenAI API ke
 npm install
 ```
 
-### 2. Configure environment variables
+### 2. Configure environment variables (integration tests only)
 
-Create a `.env` file in the root directory of the project and add your API key:
+To run live Google GenAI embedding tests, create a `.env` file in the root directory of the project and add your API key:
 
 ```env
 GENAI_API_KEY=your_google_genai_api_key
 ```
 
+When `GENAI_API_KEY` is unset, `tests/embedder.integration.test.ts` automatically falls back to a mocked embedder so quota is not consumed.
+
 ### 3. Execute tests
 
-Run the test suite using npm:
-
 ```bash
+# Offline unit tests (also used in CI)
 npm test
+
+# Live integration tests (arXiv, bioRxiv, and Google GenAI)
+npm run test:integration
+
+# Everything
+npm run test:all
 ```
 
 The tests are configured to run in non-watch mode and will load the environment variables from your `.env` file automatically.
