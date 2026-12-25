@@ -2,44 +2,52 @@
 
 Source: [`src/services/embedder.ts`](../../src/services/embedder.ts)
 
-Generates vector embeddings for a paper's title and abstract using Google GenAI (`gemini-embedding-001`) with retry handling for rate limits.
+Generates 3072-dimensional vector embeddings for papers' titles and abstracts using Google GenAI (default: `gemini-embedding-2`) in batches of up to 20 papers, with exponential-backoff retries and rolling 60-second 30k TPM tracking.
 
 ## Overview & Functioning
 
-`embedPaper(paper, verbose)` performs:
-1. Validates `process.env.GENAI_API_KEY` (throws if missing).
-2. Instantiates `new GoogleGenAI({ apiKey })`.
-3. Formats input text as `${paper.title}\n\n${paper.abstract}`.
-4. Loops up to `maxRetries = 5`, calling `genai.models.embedContent` with:
-   - `model: "gemini-embedding-001"`
-   - `outputDimensionality: 3072`
-   - `taskType: "CLUSTERING"`
-5. Extracts `response.embeddings[0].values` and mutates `paper.embedding` in place.
-6. On rate-limit errors (matched by `isRateLimitError`), sleeps `RATE_LIMIT_WAIT_MS` (60 seconds) and retries; non-rate-limit errors are rethrown immediately. Throws after 5 failed attempts.
+`embedPapers(papers, options)` performs:
+1. Validates `batchSize` is an integer in `[1, 20]` (default: `20`, capped at `MAX_EMBEDDING_BATCH_SIZE = 20`).
+2. Filters out papers that already have a non-empty `paper.embedding` array (tracking `skippedPapers`). Returns early (calling `onProgress`) if nothing needs embedding.
+3. Reuses an injected `options.client` or constructs a single `new GoogleGenAI({ apiKey })` from `process.env.GENAI_API_KEY` across all batches.
+4. Builds `EmbedContentConfig` via `buildEmbedConfig(model, outputDimensionality)`:
+   - Always sets `outputDimensionality` (default: `3072`).
+   - Includes `taskType: "CLUSTERING"` only for `gemini-embedding-001` / `models/gemini-embedding-001`, omitting it for `gemini-embedding-2` (which does not support `taskType`).
+5. Iterates sequentially in slices of `batchSize`, formatting each paper as `${paper.title}\n\n${paper.abstract}`, estimating tokens as `Math.ceil(text.length / 4)`, and calling `genai.models.embedContent({ model, contents: texts, config })` (which uses `batchEmbedContents` under the hood).
+6. Validates `response.embeddings` is an array matching `batch.length` with non-empty numeric `.values` for every item, mutates `paper.embedding` in place, updates the rolling 60-second TPM window, records `peakEstimatedTpm` and `crossedTpmEstimate` (vs `FREE_TIER_TPM_LIMIT = 30_000`), and calls `onProgress`.
+7. On rate-limit errors (matching `status === 429` or lowercase message substrings `"quota"`, `"rate-limit"`, `"rate limit"`, `"429"`, `"resource_exhausted"`), increments `rateLimitHits` (and `tpmRateLimitHits` if the message mentions `token` or `tpm`) and retries up to 5 attempts with exponential backoff (`15s`, `30s`, `60s`, `60s`; capped at 60s). Non-rate-limit errors are rethrown immediately.
+
+`embedPaper(paper, verbose, options)` is a thin backward-compatible wrapper around `embedPapers([paper], { ...options, verbose, batchSize: 1 })`.
 
 ## Key Exports
 
-| Function | Parameters & Defaults | Returns | Error Behavior |
-|---|---|---|---|
-| `embedPaper` | `paper: PreprintPaper \| SeedPaper`, `verbose = false` | `Promise<void>` (mutates `paper.embedding`) | Throws if `GENAI_API_KEY` is unset, on non-rate-limit errors, or after 5 rate-limited attempts. |
+| Symbol | Purpose |
+|---|---|
+| `DEFAULT_EMBEDDING_MODEL` | `"gemini-embedding-2"` |
+| `DEFAULT_EMBEDDING_BATCH_SIZE` | `20` |
+| `MAX_EMBEDDING_BATCH_SIZE` | `20` |
+| `FREE_TIER_TPM_LIMIT` | `30_000` |
+| `embedPapers(papers, options?)` | Batched embedding with progress callback, client reuse, retries, and `EmbedStats` return value |
+| `embedPaper(paper, verbose?, options?)` | Single-paper wrapper around `embedPapers` |
+| `buildEmbedConfig(model, outputDimensionality)` | Conditionally omits `taskType` for models other than `gemini-embedding-001` |
+| `estimateTokens(text)` | `Math.ceil(text.length / 4)` heuristic token estimator |
+| `isRateLimitError(error)` / `isTpmRateLimitError(error)` | Case-insensitive error classifiers |
+| `EmbedOptions`, `EmbedStats`, `TpmWindowEntry` | Public TypeScript interfaces |
 
 ## Main Design Choices & Trade-offs
 
-- **Title + abstract embedding:** Balances semantic richness with low token usage and matches the fields guaranteed on both `PreprintPaper` and `SeedPaper`.
-- **`CLUSTERING` task type & 3072 dimensions:** Optimizes embeddings for cosine similarity grouping between seed papers and candidate preprints using the model's full dimensionality.
-- **In-place mutation (`paper.embedding`):** Avoids copying paper arrays during Stage 3, though it couples callers to side effects.
-- **60-second rate-limit wait:** Targets Google AI Studio free-tier per-minute quotas without immediately failing long daily runs.
+- **Default `gemini-embedding-2` with configurable fallback:** Moves to the newer GA model (4× context window, higher retrieval quality, automatic renormalization for truncated dimensions) while preserving `gemini-embedding-001` opt-in via config/CLI. Note that vector spaces of `gemini-embedding-001` and `gemini-embedding-2` are incompatible, so any cached `embedding` values stored in seed JSON files must match the configured model.
+- **Hard cap of 20 papers per batch:** Cuts daily free-tier RPD usage by ~20× compared to per-paper calls while keeping individual batch payloads comfortably below the 30k TPM ceiling and the 100-item `batchEmbedContents` limit.
+- **Rolling 60-second TPM estimate:** Uses a lightweight `chars / 4` estimate shared across preprint and seed calls so daily reports flag whenever estimated throughput crosses 30,000 TPM or the API returns TPM/429 errors.
+- **Conditional `taskType`:** Avoids `INVALID_ARGUMENT` errors on `gemini-embedding-2` while preserving `CLUSTERING` behavior for `gemini-embedding-001`.
+- **Single reused client & skip-existing-embedding:** Eliminates per-paper client instantiation and respects precomputed `paper.embedding` values.
 
 ## Dependencies & Callers
 
 - **Dependencies:** `@google/genai`, `PreprintPaper` and `SeedPaper` ([`src/types.ts`](../../src/types.ts)).
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts), tested by [`tests/embedder.integration.test.ts`](../../tests/embedder.integration.test.ts).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts), tested by [`tests/embedder.unit.test.ts`](../../tests/embedder.unit.test.ts) and [`tests/embedder.integration.test.ts`](../../tests/embedder.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 
-- **Case-sensitive bug in `isRateLimitError`:** The function lowercases `error.message` and then checks `message.includes("RESOURCE_EXHAUSTED")` (uppercase), so that branch can never match.
-- **Fixed wait vs JSDoc:** JSDoc claims "exponential backoff", but the code always waits a constant `60_000` ms.
-- **Client created per paper:** A new `GoogleGenAI` instance is constructed on every `embedPaper` call rather than reused across a batch.
-- **Ignores existing embeddings:** Does not short-circuit if `paper.embedding` is already populated, even though [`src/services/load-seed-papers.ts`](../../src/services/load-seed-papers.ts) preserves it.
-- **Unchecked response shape:** Accesses `response.embeddings[0].values` directly without guarding against missing or empty `embeddings`.
+- **Heuristic token count:** `chars / 4` is an approximation rather than an exact tokenizer count; treat `crossedTpmEstimate` as an early-warning indicator alongside actual API `tpmRateLimitHits`.
 - **Issue #3 (test coverage):** Needs combined embedding + similarity integration tests.

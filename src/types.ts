@@ -57,6 +57,8 @@ export interface ConfigOptions {
   offsetDays?: string;
   /** Maximum number of papers to fetch from arXiv per category. */
   maxResults?: string;
+  /** Google GenAI embedding model to use (e.g., "gemini-embedding-2"). */
+  embeddingModel?: string;
   /** Whether to enable verbose logging during fetching and embedding. */
   verbose?: boolean;
 }

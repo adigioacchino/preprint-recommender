@@ -3,7 +3,17 @@ export { fetchRecentPapersArxiv } from "./arxiv.js";
 export { fetchRecentPapersBiorxiv } from "./biorxiv.js";
 
 // embedder.js
-export { embedPaper } from "./embedder.js";
+export {
+  embedPaper,
+  embedPapers,
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_BATCH_SIZE,
+  MAX_EMBEDDING_BATCH_SIZE,
+  FREE_TIER_TPM_LIMIT,
+  type EmbedOptions,
+  type EmbedStats,
+  type TpmWindowEntry,
+} from "./embedder.js";
 
 // load-seed-papers.js
 export { loadSeedPapers } from "./load-seed-papers.js";
