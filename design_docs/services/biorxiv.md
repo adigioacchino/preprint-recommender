@@ -30,7 +30,7 @@ Fetches recent preprints from one or more bioRxiv categories using the bioRxiv R
 ## Dependencies & Callers
 
 - **Dependencies:** `PreprintPaper` ([`src/types.ts`](../../src/types.ts)), `getPreprintDateRange` ([`src/utils/date.ts`](../../src/utils/date.ts)), global `fetch`.
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/biorxiv.test.ts`](../../tests/biorxiv.test.ts).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/biorxiv.integration.test.ts`](../../tests/biorxiv.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 
@@ -39,4 +39,3 @@ Fetches recent preprints from one or more bioRxiv categories using the bioRxiv R
 - **No delay between pages or categories:** Rapid pagination/category loops have no backoff or rate-limit pause.
 - **Zero-result edge case & loop termination:** Relies on `data.messages[0].total` and `data.collection` existing; if a page returns fewer items than expected (e.g., empty page while `fetchedPapers.length < totalResults`), the `while` loop would spin indefinitely.
 - **Date parsing consistency:** `new Date(item.date)` parses `YYYY-MM-DD` as UTC midnight, whereas the request range was computed in local time.
-- **Issue #5 (tests):** [`tests/biorxiv.test.ts`](../../tests/biorxiv.test.ts) checks `.getDate()` (breaks across month boundaries).

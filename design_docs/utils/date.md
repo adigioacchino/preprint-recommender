@@ -27,10 +27,10 @@ For example, `getPreprintDateRange(1, 0)` returns the full day of yesterday; the
 ## Dependencies & Callers
 
 - **Dependencies:** None (built-in `Date` only).
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), [`src/services/arxiv.ts`](../../src/services/arxiv.ts), [`src/services/biorxiv.ts`](../../src/services/biorxiv.ts), [`tests/date.test.ts`](../../tests/date.test.ts), [`tests/arxiv.test.ts`](../../tests/arxiv.test.ts), [`tests/biorxiv.test.ts`](../../tests/biorxiv.test.ts).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), [`src/services/arxiv.ts`](../../src/services/arxiv.ts), [`src/services/biorxiv.ts`](../../src/services/biorxiv.ts), [`tests/date.test.ts`](../../tests/date.test.ts), [`tests/arxiv.integration.test.ts`](../../tests/arxiv.integration.test.ts), [`tests/biorxiv.integration.test.ts`](../../tests/biorxiv.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 
 - **Timezone sensitivity:** Because `startDay`/`endDay` use local time, results can shift slightly between UTC runners (GitHub Actions) and local developer timezones. Downstream callers must also avoid mixing local formatting with UTC `toISOString()`.
-- **Issue #5 (cross-month test bug):** Tests in [`tests/arxiv.test.ts`](../../tests/arxiv.test.ts) and [`tests/biorxiv.test.ts`](../../tests/biorxiv.test.ts) validate dates using `.getDate()` (day of month 1–31), which fails when `[startDay, endDay]` spans a month boundary.
+- **Issue #5 fixed:** Integration tests in [`tests/arxiv.integration.test.ts`](../../tests/arxiv.integration.test.ts) and [`tests/biorxiv.integration.test.ts`](../../tests/biorxiv.integration.test.ts) now compare full timestamps / `YYYY-MM-DD` strings instead of `.getDate()`, working across month boundaries.
 - **Inclusive/exclusive boundary:** `endDay` is `23:59:59.999` local time, and `getPreprintDateRange(lookBackDays, offsetDays)` excludes `today - offsetDays` itself (`- 1`).

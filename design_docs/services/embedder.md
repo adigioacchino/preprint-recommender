@@ -33,7 +33,7 @@ Generates vector embeddings for a paper's title and abstract using Google GenAI 
 ## Dependencies & Callers
 
 - **Dependencies:** `@google/genai`, `PreprintPaper` and `SeedPaper` ([`src/types.ts`](../../src/types.ts)).
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts), tested by [`tests/embedder.test.ts`](../../tests/embedder.test.ts).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts), tested by [`tests/embedder.integration.test.ts`](../../tests/embedder.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 

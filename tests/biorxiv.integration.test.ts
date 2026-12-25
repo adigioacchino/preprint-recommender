@@ -9,6 +9,16 @@ import { getPreprintDateRange } from "../src/utils/date.js";
 const OFFSET_DAYS = 4;
 const LOOKBACK_DAYS = 3;
 
+function formatLocalYmd(date: Date): string {
+  return (
+    date.getFullYear() +
+    "-" +
+    String(date.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(date.getDate()).padStart(2, "0")
+  );
+}
+
 describe("Biorxiv Fetcher", () => {
   it.each([["bioinformatics"], ["microbiology"]])(
     "fetch papers from bioRxiv [%s]",
@@ -35,6 +45,8 @@ describe("Biorxiv Fetcher", () => {
       );
 
       if (papers.length > 0) {
+        const startStr = formatLocalYmd(paperStartDay);
+        const endStr = formatLocalYmd(paperEndDay);
         console.log(`First paper title in ${category}:`, papers[0].title);
         // Verify the structure of each paper
         for (const paper of papers) {
@@ -46,12 +58,9 @@ describe("Biorxiv Fetcher", () => {
           expect(paper.embedding).toBeUndefined();
           expect(Array.isArray(paper.authors)).toBe(true);
           expect(paper.published instanceof Date).toBe(true);
-          expect(paper.published.getDate()).toBeGreaterThanOrEqual(
-            paperStartDay.getDate()
-          );
-          expect(paper.published.getDate()).toBeLessThanOrEqual(
-            paperEndDay.getDate()
-          );
+          const publishedStr = paper.published.toISOString().slice(0, 10);
+          expect(publishedStr >= startStr).toBe(true);
+          expect(publishedStr <= endStr).toBe(true);
         }
       }
 

@@ -31,7 +31,7 @@ Fetches recent preprints from one or more arXiv categories using the arXiv Atom 
 ## Dependencies & Callers
 
 - **Dependencies:** `fast-xml-parser`, `PreprintPaper` ([`src/types.ts`](../../src/types.ts)), `getPreprintDateRange` ([`src/utils/date.ts`](../../src/utils/date.ts)).
-- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/arxiv.test.ts`](../../tests/arxiv.test.ts).
+- **Callers:** [`src/cli.ts`](../../src/cli.ts), re-exported via [`src/services/index.ts`](../../src/services/index.ts) (multi-category wrapper only), tested by [`tests/arxiv.integration.test.ts`](../../tests/arxiv.integration.test.ts).
 
 ## Known Limitations & Relevant Issues
 
@@ -41,4 +41,3 @@ Fetches recent preprints from one or more arXiv categories using the arXiv Atom 
 - **Plain `http://` endpoint:** Queries `http://export.arxiv.org/...` instead of `https://export.arxiv.org/...`.
 - **UTC vs local verbose logging:** Verbose logging formats `startDay`/`endDay` with `.toISOString().split("T")[0]` (UTC), which can differ by a day from the local-time `Date` boundaries used for filtering.
 - **Naming & shape quirks:** Exported function name repeats `Arxiv` (`fetchRecentPapersArxivArxivCategory`); mapped objects include an `id` property not declared on `PreprintPaper`.
-- **Issue #5 (tests):** [`tests/arxiv.test.ts`](../../tests/arxiv.test.ts) checks `.getDate()` (breaks across month boundaries).
