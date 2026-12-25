@@ -1,6 +1,6 @@
 # Design Docs
 
-This folder provides concise, decision-oriented documentation for `preprint-recommender` (baseline: `main` / `v1.1.0`, commit `4f903d3`).
+This folder provides concise, decision-oriented documentation for `preprint-recommender`.
 
 > **Scope note:** `preprint-recommender` is the only repository in the project that contains application source code. Companion runner repositories (`preprint-recommender-runner` and `preprint-recommender-runner-private`) contain only scheduling workflow YAML, user configuration, and seed paper JSON files, so `design_docs/` lives solely in this repository.
 
@@ -54,7 +54,8 @@ Each file under `src/` has a strict 1-to-1 counterpart here, plus [`workflows.md
 
 ## Collaboration & Maintenance Guidelines
 
-1. **Design first:** Before starting a non-trivial issue or change (starting with Issue #1), review the relevant `design_docs/` file(s) and align on the intended design and trade-offs.
+1. **Design first:** Before starting a non-trivial issue or change, review the relevant `design_docs/` file(s) and align on the intended design and trade-offs.
 2. **Keep docs in sync with code:** Any branch or PR that changes behavior, exports, error handling, or architectural trade-offs updates the matching `design_docs/` file(s) in the same branch.
 3. **Preserve 1-to-1 parity:** Every file under `src/` keeps a corresponding `.md` file at the mirrored path under `design_docs/`.
 4. **Stay readable and decision-oriented:** Focus on *what* a module does, *why* choices were made, and *known limitations / open issues* — avoid paraphrasing code line by line.
+5. **Drop resolved issues:** Only document active limitations and open issues — remove them once resolved rather than keeping a changelog in design docs.

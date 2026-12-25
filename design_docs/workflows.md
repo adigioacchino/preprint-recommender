@@ -17,7 +17,7 @@ Triggered via `workflow_call` from caller repositories (`preprint-recommender-ru
    ```bash
    npx ../preprint-recommender run -c preprint-recommender-config.json 2>&1 | tee ${{ github.workspace }}/report.txt
    ```
-4. **Conditional email delivery:** Checks whether both `EMAIL_USERNAME` and `EMAIL_PASSWORD` are set. If absent, logs a warning and skips sending. If present, sends `report.txt` via `dawidd6/action-send-mail@v7` (`smtp.gmail.com:465`, `secure: true`, `convert_markdown: true`).
+4. **Conditional email delivery:** Checks whether both `EMAIL_USERNAME` and `EMAIL_PASSWORD` are set. If absent, logs a warning and skips sending. If present, sends `report.txt` via `dawidd6/action-send-mail@v7` (`smtp.gmail.com:465`, `secure: true`, `convert_markdown: true`) from `EMAIL_USERNAME` to `EMAIL_RECIPIENT` (falling back to `EMAIL_USERNAME` if `EMAIL_RECIPIENT` is not set).
 
 ### Test Workflow (`tests.yml`)
 Triggered on every `push`:
@@ -31,6 +31,7 @@ Triggered on every `push`:
 | `reusable-preprint-recommender.yml` | `workflow_call` | `GENAI_API_KEY` | Yes |
 | `reusable-preprint-recommender.yml` | `workflow_call` | `EMAIL_USERNAME` | No |
 | `reusable-preprint-recommender.yml` | `workflow_call` | `EMAIL_PASSWORD` | No |
+| `reusable-preprint-recommender.yml` | `workflow_call` | `EMAIL_RECIPIENT` | No |
 | `tests.yml` | `push` | None passed | — |
 
 ## Main Design Choices & Trade-offs
@@ -48,7 +49,5 @@ Triggered on every `push`:
 
 ## Known Limitations & Relevant Issues
 
-- **Issue #1 resolved:** Fetch failures now retry transient errors and throw out of the CLI (non-zero exit), so `set -o pipefail` fails the workflow instead of emailing an empty report.
-- **Issue #6 (fixed sender/recipient):** Both `to` and `from` are hardcoded to `EMAIL_USERNAME`, preventing the sender address from differing from the recipient.
 - **Checkout ref:** The reusable workflow checks out `adigioacchino/preprint-recommender` without pinning `ref`, so it runs the default branch (`main`) rather than the exact tag referenced by `uses: ...@v1`.
 - **Integration tests separated from CI:** Live tests (`tests/*.integration.test.ts`) run only via `npm run test:integration` so CI stays deterministic and avoids consuming Google GenAI quota; `embedder.integration.test.ts` also auto-mocks when `GENAI_API_KEY` is absent.
