@@ -19,8 +19,10 @@ In automated daily runs, caller repositories invoke [`.github/workflows/reusable
 flowchart LR
     CFG["services/config-loader.ts"] --> CLI["cli.ts (4-stage pipeline)"]
     DATE["utils/date.ts"] --> CLI
-    CLI --> ARXIV["services/arxiv.ts"]
-    CLI --> BIORXIV["services/biorxiv.ts"]
+    FETCH["utils/fetch.ts"] --> ARXIV["services/arxiv.ts"]
+    FETCH --> BIORXIV["services/biorxiv.ts"]
+    CLI --> ARXIV
+    CLI --> BIORXIV
     CLI --> SEEDS["services/load-seed-papers.ts"]
     ARXIV --> EMB["services/embedder.ts"]
     BIORXIV --> EMB
@@ -38,16 +40,17 @@ Each file under `src/` has a strict 1-to-1 counterpart here, plus [`workflows.md
 |---:|---|---|---|
 | 1 | [`types.md`](./types.md) | [`src/types.ts`](../src/types.ts) | Shared domain interfaces (`PreprintPaper`, `SeedPaper`, `MatchingPaper`, `ConfigOptions`). |
 | 2 | [`utils/date.md`](./utils/date.md) | [`src/utils/date.ts`](../src/utils/date.ts) | Local-time date window computation (`lookBackDays`, `offsetDays`). |
-| 3 | [`services/config-loader.md`](./services/config-loader.md) | [`src/services/config-loader.ts`](../src/services/config-loader.ts) | JSON config file loading and CLI option merging. |
-| 4 | [`services/load-seed-papers.md`](./services/load-seed-papers.md) | [`src/services/load-seed-papers.ts`](../src/services/load-seed-papers.ts) | Concurrent seed paper JSON loading and validation. |
-| 5 | [`services/arxiv.md`](./services/arxiv.md) | [`src/services/arxiv.ts`](../src/services/arxiv.ts) | arXiv Atom XML fetcher, client-side date filter, and deduplication. |
-| 6 | [`services/biorxiv.md`](./services/biorxiv.md) | [`src/services/biorxiv.ts`](../src/services/biorxiv.ts) | bioRxiv REST JSON fetcher, pagination loop, and deduplication. |
-| 7 | [`services/embedder.md`](./services/embedder.md) | [`src/services/embedder.ts`](../src/services/embedder.ts) | Google GenAI embedding client and rate-limit retry logic. |
-| 8 | [`services/similarity.md`](./services/similarity.md) | [`src/services/similarity.ts`](../src/services/similarity.ts) | Cosine similarity matching and 90th-percentile threshold heuristic. |
-| 9 | [`cli.md`](./cli.md) | [`src/cli.ts`](../src/cli.ts) | Commander `run` CLI orchestrating the 4 stages and Markdown report. |
-| 10 | [`services/index.md`](./services/index.md) | [`src/services/index.ts`](../src/services/index.ts) | Barrel re-exporting public service functions. |
-| 11 | [`index.md`](./index.md) | [`src/index.ts`](../src/index.ts) | Package library entry point (`dist/index.js`). |
-| 12 | [`workflows.md`](./workflows.md) | [`.github/workflows/`](../.github/workflows/) | Reusable daily recommendation workflow and CI test workflow. |
+| 3 | [`utils/fetch.md`](./utils/fetch.md) | [`src/utils/fetch.ts`](../src/utils/fetch.ts) | Shared `fetchWithRetry` helper with timeouts, `response.ok` checks, and backoff. |
+| 4 | [`services/config-loader.md`](./services/config-loader.md) | [`src/services/config-loader.ts`](../src/services/config-loader.ts) | JSON config file loading and CLI option merging. |
+| 5 | [`services/load-seed-papers.md`](./services/load-seed-papers.md) | [`src/services/load-seed-papers.ts`](../src/services/load-seed-papers.ts) | Concurrent seed paper JSON loading and validation. |
+| 6 | [`services/arxiv.md`](./services/arxiv.md) | [`src/services/arxiv.ts`](../src/services/arxiv.ts) | arXiv Atom XML fetcher, client-side date filter, and deduplication. |
+| 7 | [`services/biorxiv.md`](./services/biorxiv.md) | [`src/services/biorxiv.ts`](../src/services/biorxiv.ts) | bioRxiv REST JSON fetcher, pagination loop, and deduplication. |
+| 8 | [`services/embedder.md`](./services/embedder.md) | [`src/services/embedder.ts`](../src/services/embedder.ts) | Google GenAI embedding client and rate-limit retry logic. |
+| 9 | [`services/similarity.md`](./services/similarity.md) | [`src/services/similarity.ts`](../src/services/similarity.ts) | Cosine similarity matching and 90th-percentile threshold heuristic. |
+| 10 | [`cli.md`](./cli.md) | [`src/cli.ts`](../src/cli.ts) | Commander `run` CLI orchestrating the 4 stages and Markdown report. |
+| 11 | [`services/index.md`](./services/index.md) | [`src/services/index.ts`](../src/services/index.ts) | Barrel re-exporting public service functions. |
+| 12 | [`index.md`](./index.md) | [`src/index.ts`](../src/index.ts) | Package library entry point (`dist/index.js`). |
+| 13 | [`workflows.md`](./workflows.md) | [`.github/workflows/`](../.github/workflows/) | Reusable daily recommendation workflow and CI test workflow. |
 
 ## Collaboration & Maintenance Guidelines
 

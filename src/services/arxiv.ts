@@ -2,6 +2,7 @@ import { XMLParser } from "fast-xml-parser";
 
 import type { PreprintPaper } from "../types.js";
 import { getPreprintDateRange } from "../utils/date.js";
+import { fetchWithRetry } from "../utils/fetch.js";
 
 /**
  * Fetches recent papers from a single arXiv category.
@@ -34,68 +35,77 @@ export async function fetchRecentPapersArxivArxivCategory(
     `http://export.arxiv.org/api/query?search_query=cat:${category}` +
     `&start=0&max_results=${maxResults}&sortBy=${sortBy}&sortOrder=${sortOrder}`;
 
-  try {
-    // Await the HTTP request and response
-    const arxivResponse = await fetch(arxivUrl);
-    const arxivXmlData = await arxivResponse.text();
+  // Await the HTTP request and response (retries transient errors, throws on failure)
+  const arxivResponse = await fetchWithRetry(arxivUrl, { verbose });
+  const arxivXmlData = await arxivResponse.text();
 
-    // Parse XML to JSON
-    // Arxiv returns Atom XML. We use a library to convert it to a JS Object.
-    const parser = new XMLParser({
-      ignoreAttributes: false, // We might need attributes later
-      attributeNamePrefix: "",
-    });
-    const parsed = parser.parse(arxivXmlData);
+  // Parse XML to JSON
+  // Arxiv returns Atom XML. We use a library to convert it to a JS Object.
+  const parser = new XMLParser({
+    ignoreAttributes: false, // We might need attributes later
+    attributeNamePrefix: "",
+  });
+  const parsed = parser.parse(arxivXmlData);
 
-    // Handle "The Array Quirk"
-    // If there is only 1 result, the parser returns a single Object.
-    // If there are multiple, it returns an Array.
-    // We force it into an array to be safe.
-    const entries = Array.isArray(parsed.feed.entry)
-      ? parsed.feed.entry
-      : [parsed.feed.entry];
-
-    // Clean and Map the Data
-    // We transform the raw API data into our clean "PreprintPaper" format.
-    const cleanPapers: PreprintPaper[] = entries.map((entry) => ({
-      id: entry.id,
-      title: entry.title.replace(/\n/g, " ").trim(), // Remove newlines and trim spaces
-      abstract: entry.summary.replace(/\n/g, " ").trim(), // Remove newlines and trim spaces
-      // Authors can be a single object or an array, convert accordingly
-      authors: Array.isArray(entry.author)
-        ? entry.author.map((author) => author.name)
-        : [entry.author.name],
-      // Convert published string to Date object
-      published: new Date(entry.published),
-      link: entry.id,
-    }));
-
-    // Get date range for filtering
-    const [startDay, endDay] = getPreprintDateRange(lookBackDays, offsetDays);
-    if (verbose) {
-      console.log(
-        `Filtering papers published between ${
-          startDay.toISOString().split("T")[0]
-        } and ${endDay.toISOString().split("T")[0]}.`
-      );
-    }
-
-    // Filter papers within the date range
-    const recentPapers = cleanPapers.filter(
-      (paper) => paper.published > startDay && paper.published <= endDay
+  if (!parsed || typeof parsed !== "object" || !parsed.feed) {
+    throw new Error(
+      `Unexpected arXiv XML response for category ${category}: missing feed element`
     );
-
-    if (verbose) {
-      console.log(
-        `Fetched ${recentPapers.length} recent papers from Arxiv in category ${category}.`
-      );
-    }
-
-    return recentPapers;
-  } catch (error) {
-    console.error("Error fetching arxiv data:", error);
-    return []; // Return empty list on failure
   }
+
+  const rawEntry = parsed.feed.entry;
+  if (rawEntry === undefined || rawEntry === null) {
+    if (verbose) {
+      console.log(`No papers found from Arxiv in category ${category}.`);
+    }
+    return [];
+  }
+
+  // Handle "The Array Quirk"
+  // If there is only 1 result, the parser returns a single Object.
+  // If there are multiple, it returns an Array.
+  // We force it into an array to be safe.
+  const entries = Array.isArray(rawEntry) ? rawEntry : [rawEntry];
+
+  // Clean and Map the Data
+  // We transform the raw API data into our clean "PreprintPaper" format.
+  const cleanPapers: PreprintPaper[] = entries.map((entry) => ({
+    id: entry.id,
+    title: entry.title.replace(/\n/g, " ").trim(), // Remove newlines and trim spaces
+    abstract: entry.summary.replace(/\n/g, " ").trim(), // Remove newlines and trim spaces
+    // Authors can be missing, a single object, or an array, convert accordingly
+    authors: !entry.author
+      ? []
+      : Array.isArray(entry.author)
+        ? entry.author.map((author: { name: string }) => author.name)
+        : [entry.author.name],
+    // Convert published string to Date object
+    published: new Date(entry.published),
+    link: entry.id,
+  }));
+
+  // Get date range for filtering
+  const [startDay, endDay] = getPreprintDateRange(lookBackDays, offsetDays);
+  if (verbose) {
+    console.log(
+      `Filtering papers published between ${
+        startDay.toISOString().split("T")[0]
+      } and ${endDay.toISOString().split("T")[0]}.`
+    );
+  }
+
+  // Filter papers within the date range
+  const recentPapers = cleanPapers.filter(
+    (paper) => paper.published > startDay && paper.published <= endDay
+  );
+
+  if (verbose) {
+    console.log(
+      `Fetched ${recentPapers.length} recent papers from Arxiv in category ${category}.`
+    );
+  }
+
+  return recentPapers;
 }
 
 /**
@@ -117,17 +127,19 @@ export async function fetchRecentPapersArxiv(
   verbose: boolean = false
 ): Promise<PreprintPaper[]> {
   let allPapers: PreprintPaper[] = [];
-  for (const category of categories) {
+  for (let i = 0; i < categories.length; i++) {
     const papers = await fetchRecentPapersArxivArxivCategory(
-      category,
+      categories[i],
       maxResults,
       lookBackDays,
       offsetDays,
       verbose
     );
     allPapers = allPapers.concat(papers);
-    // Sleep for 3 seconds to avoid hitting rate limits
-    await new Promise((resolve) => setTimeout(resolve, 3000));
+    // Sleep for 3 seconds between categories to avoid hitting rate limits
+    if (i < categories.length - 1) {
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
   }
 
   if (dropDuplicatePapers) {

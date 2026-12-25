@@ -48,4 +48,4 @@ No library exports. Exposes the `preprint-recommender` binary (`run` subcommand)
 - **Ignores `config.verbose`:** Reads `const verbose = options.verbose ?? false`, ignoring `verbose` from `preprint-recommender-config.json`.
 - **Version drift:** Hardcodes `.version("1.0.0")` while [`package.json`](../package.json) is `1.1.0`.
 - **Progress bar ordering:** The seed bar calls `seedBar.update(index + 1)` *before* `await embedPaper(paper)` (the preprint bar updates *after*).
-- **Issue #1 impact:** If fetchers return `[]` on API failure, the CLI still runs Stage 2–4 and prints `"No matching papers found above the similarity threshold."` with exit code `0`.
+- **Issue #1 resolved:** Fetch failures now retry transient errors and throw out of Stage 1, causing the CLI to exit non-zero so `pipefail` stops automated workflows from emailing empty reports.
