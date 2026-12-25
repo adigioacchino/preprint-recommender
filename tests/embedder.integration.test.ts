@@ -16,6 +16,27 @@ describe("Embedder Service", () => {
           paper.embedding = new Array(3072).fill(0);
         }
       );
+      vi.spyOn(embedderModule, "embedPapers").mockImplementation(
+        async (papers) => {
+          for (const paper of papers) {
+            paper.embedding = new Array(3072).fill(0);
+          }
+          return {
+            model: embedderModule.DEFAULT_EMBEDDING_MODEL,
+            batchSize: embedderModule.DEFAULT_EMBEDDING_BATCH_SIZE,
+            totalPapers: papers.length,
+            embeddedPapers: papers.length,
+            skippedPapers: 0,
+            batchCount: papers.length > 0 ? 1 : 0,
+            estimatedTotalTokens: 100,
+            peakEstimatedTpm: 100,
+            crossedTpmEstimate: false,
+            rateLimitHits: 0,
+            tpmRateLimitHits: 0,
+            totalRateLimitWaitMs: 0,
+          };
+        }
+      );
     }
   });
 
@@ -36,5 +57,49 @@ describe("Embedder Service", () => {
     expect(mockPaper.embedding).toBeDefined();
     expect(Array.isArray(mockPaper.embedding)).toBe(true);
     expect(mockPaper.embedding?.length).toBe(3072);
+  });
+
+  it("embeds multiple papers in a single batch with default model", async () => {
+    const mockPapers: PreprintPaper[] = [
+      {
+        title: "Protein Language Models for Structure Prediction",
+        abstract:
+          "We evaluate scaling behavior of masked protein language models on long-range contact prediction.",
+        authors: ["Alice Smith"],
+        published: new Date(),
+        link: "http://arxiv.org/abs/1234.0001v1",
+      },
+      {
+        title: "Attention Sinks in Sparse Transformers",
+        abstract:
+          "We investigate how massive activations emerge across layers and affect KV-cache compression.",
+        authors: ["Bob Johnson"],
+        published: new Date(),
+        link: "http://arxiv.org/abs/1234.0002v1",
+      },
+      {
+        title: "Genomic Foundation Models for Regulatory DNA",
+        abstract:
+          "Long-context sequence models capture enhancer-promoter interactions across kilobases.",
+        authors: ["Carol Lee"],
+        published: new Date(),
+        link: "http://arxiv.org/abs/1234.0003v1",
+      },
+    ];
+
+    const stats = await embedderModule.embedPapers(mockPapers, {
+      model: embedderModule.DEFAULT_EMBEDDING_MODEL,
+      verbose: true,
+    });
+
+    expect(stats.model).toBe(embedderModule.DEFAULT_EMBEDDING_MODEL);
+    expect(stats.batchCount).toBe(1);
+    expect(stats.embeddedPapers).toBe(3);
+    for (const paper of mockPapers) {
+      expect(paper.embedding).toBeDefined();
+      expect(Array.isArray(paper.embedding)).toBe(true);
+      expect(paper.embedding?.length).toBe(3072);
+      expect(paper.embedding?.every((v) => typeof v === "number")).toBe(true);
+    }
   });
 });

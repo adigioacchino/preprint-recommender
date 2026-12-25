@@ -64,6 +64,7 @@ This file should have the following structure (all fields are optional):
   "lookBackDays": "1",
   "offsetDays": "7",
   "maxResults": "600",
+  "embeddingModel": "gemini-embedding-2",
   "verbose": true
 }
 ```
@@ -83,6 +84,7 @@ You can run it with the following options:
 - `-l --look-back <days>`: Number of days to look back for papers (default: 1).
 - `--offset-days <days>`: Number of days to offset the look back period (default: 7).
 - `-m --max-results <results>`: Maximum number of papers to fetch from Arxiv in each query (default: 2000).
+- `--embedding-model <model>`: Google GenAI embedding model to use (default: `gemini-embedding-2`).
 - `-v --verbose`: Enable verbose logging.
 
 One between `--arxiv-categories` and `--biorxiv-categories` must be provided (or given in the config file).

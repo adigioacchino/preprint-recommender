@@ -128,6 +128,21 @@ describe("Config Loader", () => {
       expect(merged.seedFolder).toBe("./cli-seeds");
       expect(merged.arxivCategories).toEqual(["cs.CV"]);
     });
+
+    it("loads embeddingModel from config file and overrides via CLI option", () => {
+      const fileConfig: ConfigOptions = {
+        seedFolder: "./seeds",
+        embeddingModel: "gemini-embedding-001",
+      };
+
+      expect(mergeConfig(fileConfig, {}).embeddingModel).toBe(
+        "gemini-embedding-001"
+      );
+      expect(
+        mergeConfig(fileConfig, { embeddingModel: "gemini-embedding-2" })
+          .embeddingModel
+      ).toBe("gemini-embedding-2");
+    });
   });
 
   describe("getConfig", () => {

@@ -6,7 +6,14 @@ import type { MatchingPaper } from "./types.js";
 import { fetchRecentPapersArxiv } from "./services/arxiv.js";
 import { fetchRecentPapersBiorxiv } from "./services/biorxiv.js";
 import { getConfig } from "./services/config-loader.js";
-import { embedPaper } from "./services/embedder.js";
+import {
+  embedPapers,
+  DEFAULT_EMBEDDING_MODEL,
+  DEFAULT_EMBEDDING_BATCH_SIZE,
+  FREE_TIER_TPM_LIMIT,
+  type EmbedStats,
+  type TpmWindowEntry,
+} from "./services/embedder.js";
 import { loadSeedPapers } from "./services/load-seed-papers.js";
 import {
   getClosestSeed,
@@ -54,6 +61,10 @@ program
     "Maximum number of papers to fetch from arxiv (default: 2000)."
   )
   .option(
+    "--embedding-model <model>",
+    `Google GenAI embedding model to use (default: ${DEFAULT_EMBEDDING_MODEL}).`
+  )
+  .option(
     "-v --verbose",
     "Enable verbose logging during fetching and embedding."
   )
@@ -68,6 +79,7 @@ program
     const lookBackDays = parseInt(config.lookBackDays ?? "1");
     const offsetDays = parseInt(config.offsetDays ?? "7");
     const maxResults = parseInt(config.maxResults ?? "2000");
+    const embeddingModel = config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL;
     const verbose = options.verbose ?? false;
 
     // Validate required options
@@ -149,16 +161,24 @@ program
 
     // Stage 3: Embed papers
     console.log("# Embedding papers using Google GenAI");
+    console.log(
+      `Using model \`${embeddingModel}\` (batch size: ${DEFAULT_EMBEDDING_BATCH_SIZE}).`
+    );
+    const sharedTpmWindow: TpmWindowEntry[] = [];
+
     // Preprints first
     const preprintBar = new cliProgress.SingleBar(
       {},
       cliProgress.Presets.shades_classic
     );
     preprintBar.start(preprintPapers.length, 0);
-    for (const [index, paper] of preprintPapers.entries()) {
-      await embedPaper(paper);
-      preprintBar.update(index + 1);
-    }
+    const preprintStats: EmbedStats = await embedPapers(preprintPapers, {
+      model: embeddingModel,
+      batchSize: DEFAULT_EMBEDDING_BATCH_SIZE,
+      verbose,
+      tpmWindow: sharedTpmWindow,
+      onProgress: (done) => preprintBar.update(done),
+    });
     preprintBar.stop();
     console.log("✅ Preprints embedded.");
     console.log("\n");
@@ -169,12 +189,53 @@ program
       cliProgress.Presets.shades_classic
     );
     seedBar.start(seedPapers.length, 0);
-    for (const [index, paper] of seedPapers.entries()) {
-      seedBar.update(index + 1);
-      await embedPaper(paper);
-    }
+    const seedStats: EmbedStats = await embedPapers(seedPapers, {
+      model: embeddingModel,
+      batchSize: DEFAULT_EMBEDDING_BATCH_SIZE,
+      verbose,
+      tpmWindow: sharedTpmWindow,
+      onProgress: (done) => seedBar.update(done),
+    });
     seedBar.stop();
     console.log("✅ Seed papers embedded.");
+
+    const totalEmbedded =
+      preprintStats.embeddedPapers + seedStats.embeddedPapers;
+    const totalBatches = preprintStats.batchCount + seedStats.batchCount;
+    const totalEstTokens =
+      preprintStats.estimatedTotalTokens + seedStats.estimatedTotalTokens;
+    const peakEstTpm = Math.max(
+      preprintStats.peakEstimatedTpm,
+      seedStats.peakEstimatedTpm
+    );
+    const totalRateLimitHits =
+      preprintStats.rateLimitHits + seedStats.rateLimitHits;
+    const totalTpmRateLimitHits =
+      preprintStats.tpmRateLimitHits + seedStats.tpmRateLimitHits;
+    const totalWaitSec = Math.round(
+      (preprintStats.totalRateLimitWaitMs + seedStats.totalRateLimitWaitMs) /
+        1000
+    );
+    const crossedTpmEstimate =
+      preprintStats.crossedTpmEstimate || seedStats.crossedTpmEstimate;
+
+    console.log(
+      `Embedding summary: ${totalEmbedded} papers in ${totalBatches} batches ` +
+        `(~${totalEstTokens.toLocaleString("en-US")} est. tokens, ` +
+        `peak ~${peakEstTpm.toLocaleString("en-US")} est. tokens/min, ` +
+        `${totalRateLimitHits} rate-limit retries).`
+    );
+    if (crossedTpmEstimate || totalRateLimitHits > 0) {
+      console.log(
+        `> **Warning (30k TPM / rate-limit check):** ` +
+          (crossedTpmEstimate
+            ? `Estimated throughput crossed the ${FREE_TIER_TPM_LIMIT.toLocaleString("en-US")} TPM free-tier threshold (peak ~${peakEstTpm.toLocaleString("en-US")} est. tokens/min). `
+            : "") +
+          (totalRateLimitHits > 0
+            ? `API returned ${totalRateLimitHits} rate-limit error(s) (TPM-related: ${totalTpmRateLimitHits}, waited ${totalWaitSec}s total).`
+            : "No HTTP 429 errors were returned by the API.")
+      );
+    }
     console.log("\n");
 
     // Stage 4: Similarity matching
