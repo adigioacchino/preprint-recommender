@@ -4,6 +4,8 @@ import type { GoogleGenAI } from "@google/genai";
 import {
   embedPaper,
   embedPapers,
+  parseRetryDelayMs,
+  classifyRateLimitError,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_EMBEDDING_BATCH_SIZE,
   MAX_EMBEDDING_BATCH_SIZE,
@@ -73,6 +75,9 @@ describe("Embedder Service (unit)", () => {
     expect(stats.skippedPapers).toBe(0);
     expect(stats.batchCount).toBe(3);
     expect(stats.rateLimitHits).toBe(0);
+    expect(stats.rpmRateLimitHits).toBe(0);
+    expect(stats.tpmRateLimitHits).toBe(0);
+    expect(stats.totalPacingWaitMs).toBe(0);
     expect(progressUpdates).toEqual([
       [20, 45],
       [40, 45],
@@ -97,6 +102,23 @@ describe("Embedder Service (unit)", () => {
     ).rejects.toThrow(RangeError);
     await expect(
       embedPapers(papers, { client, batchSize: 2.5 })
+    ).rejects.toThrow(RangeError);
+  });
+
+  it("rejects negative or non-finite maxPapersPerMinute with RangeError", async () => {
+    const papers = [makePaper(1)];
+    const { client } = makeMockClient(async ({ contents }) => ({
+      embeddings: contents.map(() => ({ values: [1] })),
+    }));
+
+    await expect(
+      embedPapers(papers, { client, maxPapersPerMinute: -1 })
+    ).rejects.toThrow(RangeError);
+    await expect(
+      embedPapers(papers, { client, maxPapersPerMinute: Number.NaN })
+    ).rejects.toThrow(RangeError);
+    await expect(
+      embedPapers(papers, { client, maxPapersPerMinute: Number.POSITIVE_INFINITY })
     ).rejects.toThrow(RangeError);
   });
 
@@ -172,7 +194,6 @@ describe("Embedder Service (unit)", () => {
   it("tracks rolling 60s estimated TPM and resets window after 60s", async () => {
     let now = 1_000_000;
     const tpmWindow: TpmWindowEntry[] = [];
-    // Each paper ~1,000 est. tokens (abstract length 3992 + "Paper X\n\n" ~= 4000 chars)
     const papersBatch1 = Array.from({ length: 20 }, (_, i) =>
       makePaper(i, 3992)
     );
@@ -189,6 +210,7 @@ describe("Embedder Service (unit)", () => {
 
     const stats1 = await embedPapers(papersBatch1, {
       client,
+      maxPapersPerMinute: 0,
       tpmLimit: FREE_TIER_TPM_LIMIT,
       tpmWindow,
       nowFn: () => now,
@@ -197,10 +219,10 @@ describe("Embedder Service (unit)", () => {
     expect(stats1.peakEstimatedTpm).toBeLessThan(FREE_TIER_TPM_LIMIT);
     expect(stats1.crossedTpmEstimate).toBe(false);
 
-    // 30s later -> still inside 60s window, exceeds 30k TPM
     now += 30_000;
     const stats2 = await embedPapers(papersBatch2, {
       client,
+      maxPapersPerMinute: 0,
       tpmLimit: FREE_TIER_TPM_LIMIT,
       tpmWindow,
       nowFn: () => now,
@@ -208,10 +230,10 @@ describe("Embedder Service (unit)", () => {
     expect(stats2.peakEstimatedTpm).toBeGreaterThan(FREE_TIER_TPM_LIMIT);
     expect(stats2.crossedTpmEstimate).toBe(true);
 
-    // 61s later -> previous entries evicted from rolling 60s window
     now += 61_000;
     const stats3 = await embedPapers(papersBatch3, {
       client,
+      maxPapersPerMinute: 0,
       tpmLimit: FREE_TIER_TPM_LIMIT,
       tpmWindow,
       nowFn: () => now,
@@ -220,7 +242,219 @@ describe("Embedder Service (unit)", () => {
     expect(stats3.crossedTpmEstimate).toBe(false);
   });
 
-  it("retries on RESOURCE_EXHAUSTED, 429, and TPM errors with exponential backoff (15s, 30s, 60s)", async () => {
+  it("proactively paces batches exceeding maxPapersPerMinute and disables pacing when 0", async () => {
+    let now = 1_000_000;
+    const waits: number[] = [];
+    const papers = Array.from({ length: 120 }, (_, i) => makePaper(i));
+    const { client } = makeMockClient(async ({ contents }) => ({
+      embeddings: contents.map(() => ({ values: [1] })),
+    }));
+
+    // Simulate 1s elapsed per batch call; 5 batches finish at t+5000ms (100 papers)
+    // Wait before batch 6 should be (1_001_000 + 60_000) - 1_005_000 + 1_000 = 57_000ms
+    const stats = await embedPapers(papers, {
+      client: {
+        models: {
+          embedContent: async ({ contents }: { contents: string[] }) => {
+            now += 1_000;
+            return { embeddings: contents.map(() => ({ values: [1] })) };
+          },
+        },
+      } as unknown as GoogleGenAI,
+      maxPapersPerMinute: 100,
+      nowFn: () => now,
+      sleepFn: async (ms) => {
+        waits.push(ms);
+        now += ms;
+      },
+    });
+
+    expect(waits).toEqual([57_000]);
+    expect(stats.totalPacingWaitMs).toBe(57_000);
+    expect(stats.rateLimitHits).toBe(0);
+    expect(stats.embeddedPapers).toBe(120);
+
+    // Disabled pacing when maxPapersPerMinute === 0
+    const noPacingWaits: number[] = [];
+    const papersDisabled = Array.from({ length: 120 }, (_, i) => makePaper(i));
+    const statsDisabled = await embedPapers(papersDisabled, {
+      client,
+      maxPapersPerMinute: 0,
+      nowFn: () => now,
+      sleepFn: async (ms) => {
+        noPacingWaits.push(ms);
+      },
+    });
+    expect(noPacingWaits).toEqual([]);
+    expect(statsDisabled.totalPacingWaitMs).toBe(0);
+  });
+
+  it("parseRetryDelayMs parses JSON RetryInfo, text fallback, and returns null when absent", () => {
+    const jsonErr = new Error(
+      JSON.stringify({
+        error: {
+          code: 429,
+          status: "RESOURCE_EXHAUSTED",
+          details: [
+            {
+              "@type": "type.googleapis.com/google.rpc.RetryInfo",
+              retryDelay: "38s",
+            },
+          ],
+        },
+      })
+    );
+    expect(parseRetryDelayMs(jsonErr)).toBe(38_000);
+
+    const fractionalJsonErr = new Error(
+      JSON.stringify({
+        error: {
+          details: [{ retryDelay: "12.5s" }],
+        },
+      })
+    );
+    expect(parseRetryDelayMs(fractionalJsonErr)).toBe(12_500);
+
+    const textErr = new Error("Please retry in 42.3s.");
+    expect(parseRetryDelayMs(textErr)).toBe(42_300);
+
+    expect(parseRetryDelayMs(new Error("Generic 429"))).toBeNull();
+    expect(parseRetryDelayMs("not an error")).toBeNull();
+  });
+
+  it("classifyRateLimitError distinguishes tpm, rpm, and other via quotaMetric and message", () => {
+    const tpmJsonErr = new Error(
+      JSON.stringify({
+        error: {
+          details: [
+            {
+              violations: [
+                {
+                  quotaMetric:
+                    "generativelanguage.googleapis.com/embed_content_free_tier_tokens",
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(classifyRateLimitError(tpmJsonErr)).toBe("tpm");
+
+    const rpmJsonErr = new Error(
+      JSON.stringify({
+        error: {
+          details: [
+            {
+              violations: [
+                {
+                  quotaMetric:
+                    "generativelanguage.googleapis.com/embed_content_free_tier_requests",
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(classifyRateLimitError(rpmJsonErr)).toBe("rpm");
+
+    const rpdJsonErr = new Error(
+      JSON.stringify({
+        error: {
+          details: [
+            {
+              violations: [
+                {
+                  quotaMetric:
+                    "generativelanguage.googleapis.com/embed_content_free_tier_requests_per_day",
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
+    expect(classifyRateLimitError(rpdJsonErr)).toBe("other");
+
+    expect(classifyRateLimitError(new Error("429 TPM exceeded"))).toBe("tpm");
+    expect(classifyRateLimitError(new Error("429 RPM exceeded"))).toBe("rpm");
+    expect(classifyRateLimitError(new Error("429 RESOURCE_EXHAUSTED"))).toBe(
+      "other"
+    );
+  });
+
+  it("uses parsed retryDelay + 1s (capped at 65s) and classifies RPM/TPM retries separately", async () => {
+    const waits: number[] = [];
+    let attempts = 0;
+
+    const { client } = makeMockClient(async ({ contents }) => {
+      attempts++;
+      if (attempts === 1) {
+        throw new Error(
+          JSON.stringify({
+            error: {
+              code: 429,
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  violations: [
+                    {
+                      quotaMetric:
+                        "generativelanguage.googleapis.com/embed_content_free_tier_requests",
+                    },
+                  ],
+                },
+                { retryDelay: "23s" },
+              ],
+            },
+          })
+        );
+      }
+      if (attempts === 2) {
+        throw new Error(
+          JSON.stringify({
+            error: {
+              code: 429,
+              status: "RESOURCE_EXHAUSTED",
+              details: [
+                {
+                  violations: [
+                    {
+                      quotaMetric:
+                        "generativelanguage.googleapis.com/embed_content_free_tier_tokens",
+                    },
+                  ],
+                },
+                { retryDelay: "90s" },
+              ],
+            },
+          })
+        );
+      }
+      return {
+        embeddings: contents.map(() => ({ values: [99] })),
+      };
+    });
+
+    const paper = makePaper(1);
+    const stats = await embedPapers([paper], {
+      client,
+      sleepFn: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    expect(attempts).toBe(3);
+    expect(waits).toEqual([24_000, 65_000]);
+    expect(stats.rateLimitHits).toBe(2);
+    expect(stats.rpmRateLimitHits).toBe(1);
+    expect(stats.tpmRateLimitHits).toBe(1);
+    expect(stats.totalRateLimitWaitMs).toBe(89_000);
+    expect(paper.embedding).toEqual([99]);
+  });
+
+  it("falls back to exponential backoff (15s, 30s, 60s) when retryDelay is absent", async () => {
     const waits: number[] = [];
     let attempts = 0;
 
@@ -255,6 +489,7 @@ describe("Embedder Service (unit)", () => {
     expect(attempts).toBe(4);
     expect(waits).toEqual([15_000, 30_000, 60_000]);
     expect(stats.rateLimitHits).toBe(3);
+    expect(stats.rpmRateLimitHits).toBe(1);
     expect(stats.tpmRateLimitHits).toBe(2);
     expect(stats.totalRateLimitWaitMs).toBe(105_000);
     expect(paper.embedding).toEqual([42]);

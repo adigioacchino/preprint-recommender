@@ -10,7 +10,6 @@ import {
   embedPapers,
   DEFAULT_EMBEDDING_MODEL,
   DEFAULT_EMBEDDING_BATCH_SIZE,
-  FREE_TIER_TPM_LIMIT,
   type EmbedStats,
   type TpmWindowEntry,
 } from "./services/embedder.js";
@@ -210,32 +209,26 @@ program
     );
     const totalRateLimitHits =
       preprintStats.rateLimitHits + seedStats.rateLimitHits;
+    const totalRpmRateLimitHits =
+      preprintStats.rpmRateLimitHits + seedStats.rpmRateLimitHits;
     const totalTpmRateLimitHits =
       preprintStats.tpmRateLimitHits + seedStats.tpmRateLimitHits;
-    const totalWaitSec = Math.round(
+    const totalPacingWaitSec = Math.round(
+      (preprintStats.totalPacingWaitMs + seedStats.totalPacingWaitMs) / 1000
+    );
+    const totalRetryWaitSec = Math.round(
       (preprintStats.totalRateLimitWaitMs + seedStats.totalRateLimitWaitMs) /
         1000
     );
-    const crossedTpmEstimate =
-      preprintStats.crossedTpmEstimate || seedStats.crossedTpmEstimate;
 
     console.log(
       `Embedding summary: ${totalEmbedded} papers in ${totalBatches} batches ` +
         `(~${totalEstTokens.toLocaleString("en-US")} est. tokens, ` +
         `peak ~${peakEstTpm.toLocaleString("en-US")} est. tokens/min, ` +
-        `${totalRateLimitHits} rate-limit retries).`
+        `pacing wait: ${totalPacingWaitSec}s, ` +
+        `retries: ${totalRateLimitHits} [RPM: ${totalRpmRateLimitHits}, TPM: ${totalTpmRateLimitHits}], ` +
+        `retry wait: ${totalRetryWaitSec}s).`
     );
-    if (crossedTpmEstimate || totalRateLimitHits > 0) {
-      console.log(
-        `> **Warning (30k TPM / rate-limit check):** ` +
-          (crossedTpmEstimate
-            ? `Estimated throughput crossed the ${FREE_TIER_TPM_LIMIT.toLocaleString("en-US")} TPM free-tier threshold (peak ~${peakEstTpm.toLocaleString("en-US")} est. tokens/min). `
-            : "") +
-          (totalRateLimitHits > 0
-            ? `API returned ${totalRateLimitHits} rate-limit error(s) (TPM-related: ${totalTpmRateLimitHits}, waited ${totalWaitSec}s total).`
-            : "No HTTP 429 errors were returned by the API.")
-      );
-    }
     console.log("\n");
 
     // Stage 4: Similarity matching

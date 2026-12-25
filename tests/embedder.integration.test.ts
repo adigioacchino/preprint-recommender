@@ -32,7 +32,9 @@ describe("Embedder Service", () => {
             peakEstimatedTpm: 100,
             crossedTpmEstimate: false,
             rateLimitHits: 0,
+            rpmRateLimitHits: 0,
             tpmRateLimitHits: 0,
+            totalPacingWaitMs: 0,
             totalRateLimitWaitMs: 0,
           };
         }
