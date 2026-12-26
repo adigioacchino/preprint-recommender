@@ -14,6 +14,7 @@ describe("Arxiv Fetcher", () => {
   it.each([
     ["cs.AI"], // Artificial Intelligence
     ["cs.LG"], // Machine Learning
+    ["q-bio.BM"], // Biomolecules (leaf q-bio category)
   ])(
     "fetch papers from Arxiv [%s]",
     async (category) => {

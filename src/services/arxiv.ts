@@ -5,6 +5,32 @@ import { getPreprintDateRange } from "../utils/date.js";
 import { fetchWithRetry } from "../utils/fetch.js";
 
 /**
+ * Formats a Date as `YYYYMMDDHHmm` in UTC for arXiv `submittedDate` range queries.
+ */
+export function formatArxivSubmittedDateUtc(date: Date): string {
+  return (
+    String(date.getUTCFullYear()) +
+    String(date.getUTCMonth() + 1).padStart(2, "0") +
+    String(date.getUTCDate()).padStart(2, "0") +
+    String(date.getUTCHours()).padStart(2, "0") +
+    String(date.getUTCMinutes()).padStart(2, "0")
+  );
+}
+
+/**
+ * Formats a Date as `yyyy-mm-dd` in local time for consistent logging.
+ */
+function formatLocalDate(date: Date): string {
+  return (
+    date.getFullYear() +
+    "-" +
+    String(date.getMonth() + 1).padStart(2, "0") +
+    "-" +
+    String(date.getDate()).padStart(2, "0")
+  );
+}
+
+/**
  * Fetches recent papers from a single arXiv category.
  * @param category - The arXiv category to fetch papers from (e.g., "cs.AI").
  * @param maxResults - Maximum number of papers to fetch (default: 2000).
@@ -26,13 +52,23 @@ export async function fetchRecentPapersArxivArxivCategory(
         `with an offset of ${offsetDays} days for category: ${category}...`
     );
   }
+  // Compute date range before querying so filtering happens server-side
+  const [startDay, endDay] = getPreprintDateRange(lookBackDays, offsetDays);
+  const startQueryStr = formatArxivSubmittedDateUtc(startDay);
+  // Pad +1 minute so 23:59:00–23:59:59.999 is not clipped by minute granularity;
+  // exact client-side filtering below enforces [startDay, endDay].
+  const endQueryStr = formatArxivSubmittedDateUtc(
+    new Date(endDay.getTime() + 60_000)
+  );
+
   // Arxiv API query
   // Sorting rules
   const sortBy = "submittedDate";
   const sortOrder = "descending";
   // Put together the full URL
   const arxivUrl =
-    `http://export.arxiv.org/api/query?search_query=cat:${category}` +
+    `https://export.arxiv.org/api/query?search_query=cat:${category}` +
+    `+AND+submittedDate:[${startQueryStr}+TO+${endQueryStr}]` +
     `&start=0&max_results=${maxResults}&sortBy=${sortBy}&sortOrder=${sortOrder}`;
 
   // Await the HTTP request and response (retries transient errors, throws on failure)
@@ -66,6 +102,11 @@ export async function fetchRecentPapersArxivArxivCategory(
   // If there are multiple, it returns an Array.
   // We force it into an array to be safe.
   const entries = Array.isArray(rawEntry) ? rawEntry : [rawEntry];
+  if (entries.length >= maxResults) {
+    console.warn(
+      `Warning: arXiv returned ${entries.length} entries for category ${category} (maxResults=${maxResults}); results may be truncated.`
+    );
+  }
 
   // Clean and Map the Data
   // We transform the raw API data into our clean "PreprintPaper" format.
@@ -84,19 +125,16 @@ export async function fetchRecentPapersArxivArxivCategory(
     link: entry.id,
   }));
 
-  // Get date range for filtering
-  const [startDay, endDay] = getPreprintDateRange(lookBackDays, offsetDays);
+  // Log date range for filtering in local time
   if (verbose) {
     console.log(
-      `Filtering papers published between ${
-        startDay.toISOString().split("T")[0]
-      } and ${endDay.toISOString().split("T")[0]}.`
+      `Filtering papers published between ${formatLocalDate(startDay)} and ${formatLocalDate(endDay)}.`
     );
   }
 
-  // Filter papers within the date range
+  // Filter papers within the date range (inclusive of startDay and endDay)
   const recentPapers = cleanPapers.filter(
-    (paper) => paper.published > startDay && paper.published <= endDay
+    (paper) => paper.published >= startDay && paper.published <= endDay
   );
 
   if (verbose) {

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchRecentPapersArxiv,
   fetchRecentPapersArxivArxivCategory,
+  formatArxivSubmittedDateUtc,
 } from "../src/services/arxiv.js";
 import { getPreprintDateRange } from "../src/utils/date.js";
 import { HttpError } from "../src/utils/fetch.js";
@@ -49,11 +50,21 @@ describe("Arxiv Fetcher (unit)", () => {
       </entry>
     `);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(xml, { status: 200 })
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(xml, { status: 200 }));
+
+    const [startDay, endDay] = getPreprintDateRange(1, 7);
+    const expectedStart = formatArxivSubmittedDateUtc(startDay);
+    const expectedEnd = formatArxivSubmittedDateUtc(
+      new Date(endDay.getTime() + 60_000)
     );
 
     const papers = await fetchRecentPapersArxivArxivCategory("cs.AI", 10, 1, 7);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      `https://export.arxiv.org/api/query?search_query=cat:cs.AI+AND+submittedDate:[${expectedStart}+TO+${expectedEnd}]&start=0&max_results=10&sortBy=submittedDate&sortOrder=descending`,
+      expect.any(Object)
+    );
     expect(papers).toHaveLength(1);
     expect(papers[0].title).toBe("In Range Paper");
     expect(papers[0].abstract).toBe("Abstract line 1 line 2");
@@ -210,5 +221,66 @@ describe("Arxiv Fetcher (unit)", () => {
     const assertion = expect(promise).rejects.toBeInstanceOf(HttpError);
     await vi.runAllTimersAsync();
     await assertion;
+  });
+
+  it("formats UTC timestamps as YYYYMMDDHHmm for arXiv submittedDate queries", () => {
+    expect(
+      formatArxivSubmittedDateUtc(new Date("2026-01-05T03:07:59.999Z"))
+    ).toBe("202601050307");
+    expect(
+      formatArxivSubmittedDateUtc(new Date("2025-12-31T23:59:59.999Z"))
+    ).toBe("202512312359");
+  });
+
+  it("includes papers published at the exact startDay boundary", async () => {
+    const [startDay] = getPreprintDateRange(1, 7);
+    const xml = buildAtomFeed(`
+      <entry>
+        <id>http://arxiv.org/abs/2601.00010v1</id>
+        <published>${startDay.toISOString()}</published>
+        <title>Boundary Paper</title>
+        <summary>Exact start timestamp</summary>
+        <author><name>Alice</name></author>
+      </entry>
+    `);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(xml, { status: 200 })
+    );
+
+    const papers = await fetchRecentPapersArxivArxivCategory("cs.AI", 10, 1, 7);
+    expect(papers).toHaveLength(1);
+    expect(papers[0].title).toBe("Boundary Paper");
+  });
+
+  it("warns when returned entries reach maxResults (possible truncation)", async () => {
+    const { inRangeIso } = getWindowDates();
+    const xml = buildAtomFeed(`
+      <entry>
+        <id>http://arxiv.org/abs/2601.00011v1</id>
+        <published>${inRangeIso}</published>
+        <title>Paper One</title>
+        <summary>Summary 1</summary>
+        <author><name>Alice</name></author>
+      </entry>
+      <entry>
+        <id>http://arxiv.org/abs/2601.00012v1</id>
+        <published>${inRangeIso}</published>
+        <title>Paper Two</title>
+        <summary>Summary 2</summary>
+        <author><name>Bob</name></author>
+      </entry>
+    `);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(xml, { status: 200 })
+    );
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const papers = await fetchRecentPapersArxivArxivCategory("cs.AI", 2, 1, 7);
+    expect(papers).toHaveLength(2);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/may be truncated/i)
+    );
   });
 });
