@@ -15,8 +15,10 @@ import {
 } from "./services/embedder.js";
 import { loadSeedPapers } from "./services/load-seed-papers.js";
 import {
-  getClosestSeed,
-  getSimilarityThreshold,
+  DEFAULT_FLOOR_PERCENTILE,
+  DEFAULT_MAX_MATCHES_PER_SEED,
+  DEFAULT_MIN_Z_SCORE,
+  matchPreprintsWithZScore,
 } from "./services/similarity.js";
 import { getPreprintDateRange } from "./utils/date.js";
 
@@ -64,12 +66,53 @@ program
     `Google GenAI embedding model to use (default: ${DEFAULT_EMBEDDING_MODEL}).`
   )
   .option(
+    "--min-z-score <z>",
+    `Minimum corpus-background z-score required to match a seed (default: ${DEFAULT_MIN_Z_SCORE}).`
+  )
+  .option(
+    "--floor-percentile <p>",
+    `Pairwise seed similarity percentile for the cosine floor (default: ${DEFAULT_FLOOR_PERCENTILE}).`
+  )
+  .option(
+    "--max-matches-per-seed <n>",
+    `Maximum matched preprints kept per seed; 0 disables capping (default: ${DEFAULT_MAX_MATCHES_PER_SEED}).`
+  )
+  .option(
     "-v --verbose",
     "Enable verbose logging during fetching and embedding."
   )
   .action(async (options) => {
     // Load config from file and merge with CLI options
     const config = getConfig(options);
+
+    const parseFiniteNumber = (
+      raw: string | number | undefined,
+      fallback: number,
+      label: string
+    ): number => {
+      if (raw === undefined) return fallback;
+      const num = typeof raw === "number" ? raw : Number(raw);
+      if (!Number.isFinite(num)) {
+        console.error(`Error: Invalid ${label} value "${raw}". Expected a finite number.`);
+        process.exit(1);
+      }
+      return num;
+    };
+
+    const parseNonNegativeInt = (
+      raw: string | number | undefined,
+      fallback: number,
+      label: string
+    ): number => {
+      const num = parseFiniteNumber(raw, fallback, label);
+      if (!Number.isInteger(num) || num < 0) {
+        console.error(
+          `Error: Invalid ${label} value "${raw}". Expected an integer >= 0.`
+        );
+        process.exit(1);
+      }
+      return num;
+    };
 
     // Parsed options with defaults
     const arxivCategories = config.arxivCategories;
@@ -79,6 +122,27 @@ program
     const offsetDays = parseInt(config.offsetDays ?? "7");
     const maxResults = parseInt(config.maxResults ?? "2000");
     const embeddingModel = config.embeddingModel ?? DEFAULT_EMBEDDING_MODEL;
+    const minZScore = parseFiniteNumber(
+      config.minZScore,
+      DEFAULT_MIN_Z_SCORE,
+      "minZScore"
+    );
+    const floorPercentile = parseFiniteNumber(
+      config.floorPercentile,
+      DEFAULT_FLOOR_PERCENTILE,
+      "floorPercentile"
+    );
+    if (floorPercentile < 0 || floorPercentile >= 1) {
+      console.error(
+        `Error: Invalid floorPercentile value "${floorPercentile}". Expected a number in [0, 1).`
+      );
+      process.exit(1);
+    }
+    const maxMatchesPerSeed = parseNonNegativeInt(
+      config.maxMatchesPerSeed,
+      DEFAULT_MAX_MATCHES_PER_SEED,
+      "maxMatchesPerSeed"
+    );
     const verbose = options.verbose ?? false;
 
     // Validate required options
@@ -233,37 +297,37 @@ program
 
     // Stage 4: Similarity matching
     console.log("# Performing similarity matching");
-    // Get thresholds for seed papers
-    const similarityThreshold = getSimilarityThreshold(seedPapers);
-    if (verbose) {
+    const matchResult = matchPreprintsWithZScore(preprintPapers, seedPapers, {
+      minZScore,
+      floorPercentile,
+      maxMatchesPerSeed,
+    });
+    const {
+      matches: matchingPapers,
+      usedZScore,
+      threshold,
+      seedStats: seedBgStats,
+    } = matchResult;
+
+    const capLabel = maxMatchesPerSeed > 0 ? `${maxMatchesPerSeed}` : "none";
+    if (usedZScore) {
       console.log(
-        `Computed similarity threshold: ${similarityThreshold.toFixed(4)}`
+        `Matching mode: z-score (minZScore: ${minZScore}, floor: p${Math.round(floorPercentile * 100)}=${threshold.toFixed(4)}, max/seed: ${capLabel}).`
+      );
+      if (verbose) {
+        for (const stat of seedBgStats) {
+          console.log(
+            `  - "${stat.seed.title}": mu=${stat.mean.toFixed(4)}, std=${stat.std.toFixed(4)}, max=${stat.maxSimilarity.toFixed(4)}`
+          );
+        }
+      }
+    } else {
+      console.log(
+        `Matching mode: fallback p90 (threshold: ${threshold.toFixed(4)}, max/seed: ${capLabel}; corpus below z-score minimum).`
       );
     }
 
-    // Find and display closest seed paper for each preprint
-    const matchingPapers: MatchingPaper[] = [];
-    for (const preprint of preprintPapers) {
-      const result = getClosestSeed(preprint, seedPapers);
-      if (result && result.similarity >= similarityThreshold) {
-        // Get a 0-100 scale for similarity
-        const similarityPercent =
-          ((result.similarity - similarityThreshold) /
-            (1 - similarityThreshold)) *
-          100;
-
-        // Store the matching paper
-        matchingPapers.push({
-          ...preprint,
-          closestSeed: result.closestSeed,
-          rawSimilarity: result.similarity,
-          rescaledSimilarity: similarityPercent,
-        });
-      }
-    }
-
     // Print results: matching papers grouped by closest seed paper
-    // and sorted by rescaled similarity
     if (matchingPapers.length === 0) {
       console.log("No matching papers found above the similarity threshold.");
     } else {
@@ -282,15 +346,27 @@ program
       // Print grouped results
       for (const [seedTitle, papers] of Object.entries(papersBySeed)) {
         console.log(`### Seed: "${seedTitle}"`);
-        // Sort papers by rescaled similarity descending
-        papers.sort((a, b) => b.rescaledSimilarity - a.rescaledSimilarity);
+        papers.sort((a, b) => {
+          if (a.zScore !== undefined || b.zScore !== undefined) {
+            const zDiff = (b.zScore ?? -Infinity) - (a.zScore ?? -Infinity);
+            if (zDiff !== 0) return zDiff;
+          } else {
+            const sDiff = b.rescaledSimilarity - a.rescaledSimilarity;
+            if (sDiff !== 0) return sDiff;
+          }
+          return b.rawSimilarity - a.rawSimilarity;
+        });
         for (const paper of papers) {
+          const zSuffix =
+            paper.zScore !== undefined
+              ? ` | z-score: ${paper.zScore.toFixed(2)} (cos: ${paper.rawSimilarity.toFixed(3)})`
+              : "";
           console.log(
             `- "${
               paper.title
             }" | similarity above threshold (0-100%): **${paper.rescaledSimilarity.toFixed(
               2
-            )}%** | [link](${paper.link})`
+            )}%**${zSuffix} | [link](${paper.link})`
           );
           console.log("\n");
         }

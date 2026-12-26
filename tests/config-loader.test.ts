@@ -143,6 +143,26 @@ describe("Config Loader", () => {
           .embeddingModel
       ).toBe("gemini-embedding-2");
     });
+
+    it("loads and overrides z-score matching options", () => {
+      const fileConfig: ConfigOptions = {
+        seedFolder: "./seeds",
+        minZScore: 3.25,
+        floorPercentile: 0.7,
+        maxMatchesPerSeed: 4,
+      };
+
+      expect(mergeConfig(fileConfig, {})).toEqual(fileConfig);
+
+      const overridden = mergeConfig(fileConfig, {
+        minZScore: "2.75",
+        floorPercentile: "0.75",
+        maxMatchesPerSeed: "0",
+      });
+      expect(overridden.minZScore).toBe("2.75");
+      expect(overridden.floorPercentile).toBe("0.75");
+      expect(overridden.maxMatchesPerSeed).toBe("0");
+    });
   });
 
   describe("getConfig", () => {

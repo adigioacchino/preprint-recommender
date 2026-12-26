@@ -22,4 +22,16 @@ export {
 export { loadSeedPapers } from "./load-seed-papers.js";
 
 // similarity.js
-export { getClosestSeed, getSimilarityThreshold } from "./similarity.js";
+export {
+  DEFAULT_MIN_Z_SCORE,
+  DEFAULT_FLOOR_PERCENTILE,
+  DEFAULT_MAX_MATCHES_PER_SEED,
+  DEFAULT_MIN_CORPUS_SIZE_FOR_Z_SCORE,
+  computeSeedBackgroundStats,
+  getClosestSeed,
+  getSimilarityThreshold,
+  matchPreprintsWithZScore,
+  type SeedBackgroundStats,
+  type ZScoreMatchOptions,
+  type ZScoreMatchResult,
+} from "./similarity.js";

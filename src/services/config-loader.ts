@@ -62,6 +62,15 @@ export function mergeConfig(
   if (cliOptions.embeddingModel !== undefined) {
     merged.embeddingModel = cliOptions.embeddingModel as string;
   }
+  if (cliOptions.minZScore !== undefined) {
+    merged.minZScore = cliOptions.minZScore as string | number;
+  }
+  if (cliOptions.floorPercentile !== undefined) {
+    merged.floorPercentile = cliOptions.floorPercentile as string | number;
+  }
+  if (cliOptions.maxMatchesPerSeed !== undefined) {
+    merged.maxMatchesPerSeed = cliOptions.maxMatchesPerSeed as string | number;
+  }
   if (cliOptions.verbose !== undefined) {
     merged.verbose = cliOptions.verbose as boolean;
   }
