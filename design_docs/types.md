@@ -14,8 +14,8 @@ This module contains only compile-time TypeScript interfaces with no runtime cod
 |---|---|---|
 | `PreprintPaper` | Paper fetched from arXiv or bioRxiv | `title`, `abstract`, `authors: string[]`, `published: Date`, `link`, `embedding?: number[]` |
 | `SeedPaper` | User-provided reference paper | `title`, `abstract`, `embedding?: number[]` |
-| `MatchingPaper` | Matched preprint (extends `PreprintPaper`) | `closestSeed: SeedPaper`, `rawSimilarity: number`, `rescaledSimilarity: number` |
-| `ConfigOptions` | CLI / JSON config shape | `seedFolder?`, `arxivCategories?`, `biorxivCategories?`, `lookBackDays?`, `offsetDays?`, `maxResults?`, `verbose?` |
+| `MatchingPaper` | Matched preprint (extends `PreprintPaper`) | `closestSeed: SeedPaper`, `rawSimilarity: number`, `rescaledSimilarity: number`, `zScore?`, `seedMeanSimilarity?`, `seedStdSimilarity?` |
+| `ConfigOptions` | CLI / JSON config shape | `seedFolder?`, `arxivCategories?`, `biorxivCategories?`, `lookBackDays?`, `offsetDays?`, `maxResults?`, `embeddingModel?`, `minZScore?`, `floorPercentile?`, `maxMatchesPerSeed?`, `verbose?` |
 
 ## Main Design Choices & Trade-offs
 

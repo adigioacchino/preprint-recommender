@@ -1,7 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
+  DEFAULT_FLOOR_PERCENTILE,
+  DEFAULT_MAX_MATCHES_PER_SEED,
+  DEFAULT_MIN_Z_SCORE,
+  computeSeedBackgroundStats,
   getClosestSeed,
   getSimilarityThreshold,
+  matchPreprintsWithZScore,
 } from "../src/services/similarity.js";
 import type { PreprintPaper, SeedPaper } from "../src/types.js";
 
@@ -212,5 +217,248 @@ describe("getSimilarityThreshold", () => {
 
     // First two papers are similar, so threshold should be high
     expect(threshold).toBeGreaterThan(0.9);
+  });
+
+  it("should support custom percentile values and reject invalid ones", () => {
+    const seedPapers: SeedPaper[] = [
+      { title: "S1", abstract: "A", embedding: createMockEmbedding([1, 0, 0]) },
+      { title: "S2", abstract: "A", embedding: createMockEmbedding([0, 1, 0]) },
+      { title: "S3", abstract: "A", embedding: createMockEmbedding([0, 0, 1]) },
+      { title: "S4", abstract: "A", embedding: createMockEmbedding([1, 1, 0]) },
+    ];
+    // Sorted pairwise sims: [0, 0, 0, 0, 1/sqrt(2), 1/sqrt(2)]
+    expect(getSimilarityThreshold(seedPapers, 0.5)).toBeCloseTo(0, 5);
+    expect(getSimilarityThreshold(seedPapers, 0.75)).toBeCloseTo(
+      1 / Math.sqrt(2),
+      4
+    );
+    expect(() => getSimilarityThreshold(seedPapers, -0.1)).toThrow(RangeError);
+    expect(() => getSimilarityThreshold(seedPapers, 1)).toThrow(RangeError);
+  });
+});
+
+function makePreprint(
+  title: string,
+  embedding: number[],
+  link = `https://example.com/${encodeURIComponent(title)}`
+): PreprintPaper {
+  return {
+    title,
+    abstract: `Abstract for ${title}`,
+    authors: ["Alice"],
+    published: new Date("2026-12-18T12:00:00Z"),
+    link,
+    embedding: createMockEmbedding(embedding),
+  };
+}
+
+describe("computeSeedBackgroundStats", () => {
+  it("computes population mean, std, and max cosine similarity per seed", () => {
+    const seeds: SeedPaper[] = [
+      {
+        title: "Seed X",
+        abstract: "A",
+        embedding: createMockEmbedding([1, 0]),
+      },
+    ];
+    const preprints: PreprintPaper[] = [
+      makePreprint("P1", [1, 0]), // cos = 1
+      makePreprint("P2", [0, 1]), // cos = 0
+      makePreprint("P3", [1, 0]), // cos = 1
+      makePreprint("P4", [0, 1]), // cos = 0
+    ];
+
+    const stats = computeSeedBackgroundStats(preprints, seeds);
+    expect(stats).toHaveLength(1);
+    expect(stats[0].mean).toBeCloseTo(0.5, 5);
+    expect(stats[0].std).toBeCloseTo(0.5, 5);
+    expect(stats[0].maxSimilarity).toBeCloseTo(1.0, 5);
+  });
+});
+
+describe("matchPreprintsWithZScore", () => {
+  it("exports expected empirical defaults", () => {
+    expect(DEFAULT_MIN_Z_SCORE).toBe(3.0);
+    expect(DEFAULT_FLOOR_PERCENTILE).toBe(0.75);
+    expect(DEFAULT_MAX_MATCHES_PER_SEED).toBe(5);
+  });
+
+  it("rejects mediocre hub matches and surfaces sharp niche outliers", () => {
+    // 2D unit vectors with positive similarities:
+    // Seed Hub sits near the bulk (~cos 0.90), Seed Niche is far from the bulk (~cos 0.20)
+    const seedHub: SeedPaper = {
+      title: "Hub Seed",
+      abstract: "Broad LLM hub",
+      embedding: createMockEmbedding([1, 0, 0]),
+    };
+    const seedNiche: SeedPaper = {
+      title: "Niche Seed",
+      abstract: "Phage specificity",
+      embedding: createMockEmbedding([0, 1, 0]),
+    };
+    const seeds = [seedHub, seedNiche];
+
+    // Background: 20 papers clustered near Hub ([0.95, 0.1, 0.29]) with slight spread
+    const preprints: PreprintPaper[] = [];
+    for (let i = 0; i < 20; i++) {
+      const jitter = (i % 5) * 0.03 - 0.06;
+      preprints.push(makePreprint(`CS-${i}`, [0.92, 0.15 + jitter, 0.35]));
+    }
+    // Mediocre Hub paper: high raw cos (~0.995), but barely above Hub mean (~0.93)
+    preprints.push(makePreprint("Hub Mediocre", [0.995, 0.05, 0.05]));
+    // Sharp Niche outlier: lower raw cos (~0.88), but massive z-score above Niche mean (~0.15)
+    preprints.push(makePreprint("Phage Outlier", [0.47, 0.88, 0.0]));
+
+    const result = matchPreprintsWithZScore(preprints, seeds, {
+      minZScore: 3.0,
+      floorPercentile: 0.5, // floor = 0 so we isolate z-score behavior cleanly
+      minCorpusSize: 20,
+      maxMatchesPerSeed: 5,
+    });
+
+    expect(result.usedZScore).toBe(true);
+    const titles = result.matches.map((m) => m.title);
+    expect(titles).toContain("Phage Outlier");
+    expect(titles).not.toContain("Hub Mediocre");
+    const phageMatch = result.matches.find((m) => m.title === "Phage Outlier");
+    expect(phageMatch?.closestSeed.title).toBe("Niche Seed");
+    expect(phageMatch?.zScore).toBeGreaterThan(3.0);
+  });
+
+  it("assigns a preprint passing both gates to the seed with higher z-score", () => {
+    const seedA: SeedPaper = {
+      title: "Seed A (dense)",
+      abstract: "A",
+      embedding: createMockEmbedding([1, 0, 0]),
+    };
+    const seedB: SeedPaper = {
+      title: "Seed B (niche)",
+      abstract: "B",
+      embedding: createMockEmbedding([0.2, 0.98, 0]),
+    };
+    const preprints: PreprintPaper[] = [];
+    for (let i = 0; i < 20; i++) {
+      preprints.push(makePreprint(`BG-${i}`, [0.92, 0.15, i % 2 === 0 ? 0.36 : 0.34]));
+    }
+    // Slightly higher raw cosine to Seed A (~0.85) than Seed B (~0.75),
+    // but far stronger z-score for Seed B whose background mean is much lower.
+    preprints.push(makePreprint("Cross-domain Paper", [0.82, 0.57, 0.0]));
+
+    const result = matchPreprintsWithZScore(preprints, [seedA, seedB], {
+      minZScore: 2.0,
+      floorPercentile: 0.5,
+      minCorpusSize: 20,
+    });
+
+    const match = result.matches.find((m) => m.title === "Cross-domain Paper");
+    expect(match).toBeDefined();
+    expect(match?.closestSeed.title).toBe("Seed B (niche)");
+  });
+
+  it("enforces cosine floor to block false positives on empty-domain days", () => {
+    const seedA: SeedPaper = {
+      title: "Seed A",
+      abstract: "A",
+      embedding: createMockEmbedding([1, 0, 0]),
+    };
+    const seedB: SeedPaper = {
+      title: "Seed B",
+      abstract: "B",
+      embedding: createMockEmbedding([0.8, 0.6, 0]), // pairwise sim = 0.8
+    };
+    const preprints: PreprintPaper[] = [];
+    for (let i = 0; i < 20; i++) {
+      preprints.push(makePreprint(`CS-${i}`, [0.0, 0.0, 1.0]));
+    }
+    // Slight nudge toward Seed A: huge z-score, but raw cos (~0.50) < floor (0.80)
+    preprints.push(makePreprint("Weak Outlier", [0.5, 0.0, 0.866]));
+
+    const result = matchPreprintsWithZScore(preprints, [seedA, seedB], {
+      minZScore: 2.5,
+      floorPercentile: 0.75,
+      minCorpusSize: 20,
+    });
+
+    expect(result.threshold).toBeCloseTo(0.8, 4);
+    expect(result.matches).toHaveLength(0);
+  });
+
+  it("caps matches per seed by z-score descending and allows disabling cap with 0", () => {
+    const seedA: SeedPaper = {
+      title: "Seed A",
+      abstract: "A",
+      embedding: createMockEmbedding([1, 0, 0]),
+    };
+    const seedB: SeedPaper = {
+      title: "Seed B",
+      abstract: "B",
+      embedding: createMockEmbedding([0, 1, 0]),
+    };
+    const preprints: PreprintPaper[] = [];
+    for (let i = 0; i < 25; i++) {
+      preprints.push(makePreprint(`BG-${i}`, [0.0, 0.0, 1.0]));
+    }
+    preprints.push(makePreprint("Outlier 1", [0.8, 0.0, 0.6]));
+    preprints.push(makePreprint("Outlier 2", [0.9, 0.0, 0.436]));
+    preprints.push(makePreprint("Outlier 3", [0.99, 0.0, 0.141]));
+
+    const capped = matchPreprintsWithZScore(preprints, [seedA, seedB], {
+      minZScore: 2.0,
+      floorPercentile: 0.5,
+      maxMatchesPerSeed: 2,
+      minCorpusSize: 20,
+    });
+    expect(capped.matches).toHaveLength(2);
+    expect(capped.matches.map((m) => m.title)).toEqual([
+      "Outlier 3",
+      "Outlier 2",
+    ]);
+
+    const uncapped = matchPreprintsWithZScore(preprints, [seedA, seedB], {
+      minZScore: 2.0,
+      floorPercentile: 0.5,
+      maxMatchesPerSeed: 0,
+      minCorpusSize: 20,
+    });
+    expect(uncapped.matches).toHaveLength(3);
+  });
+
+  it("falls back to legacy p90 matching when corpus is smaller than minCorpusSize", () => {
+    const seeds: SeedPaper[] = [
+      { title: "S1", abstract: "A", embedding: createMockEmbedding([1, 0, 0]) },
+      { title: "S2", abstract: "A", embedding: createMockEmbedding([0.9, 0.436, 0]) },
+    ];
+    const preprints: PreprintPaper[] = [
+      makePreprint("Close Match", [1, 0.05, 0]),
+      makePreprint("Far Paper", [0, 0, 1]),
+    ];
+
+    const result = matchPreprintsWithZScore(preprints, seeds, {
+      minCorpusSize: 20,
+    });
+
+    expect(result.usedZScore).toBe(false);
+    expect(result.matches).toHaveLength(1);
+    expect(result.matches[0].title).toBe("Close Match");
+    expect(result.matches[0].zScore).toBeUndefined();
+  });
+
+  it("throws RangeError on invalid options", () => {
+    const seeds: SeedPaper[] = [
+      { title: "S1", abstract: "A", embedding: createMockEmbedding([1, 0]) },
+      { title: "S2", abstract: "A", embedding: createMockEmbedding([0, 1]) },
+    ];
+    expect(() =>
+      matchPreprintsWithZScore([], seeds, { minZScore: Number.NaN })
+    ).toThrow(RangeError);
+    expect(() =>
+      matchPreprintsWithZScore([], seeds, { floorPercentile: 1.0 })
+    ).toThrow(RangeError);
+    expect(() =>
+      matchPreprintsWithZScore([], seeds, { maxMatchesPerSeed: -1 })
+    ).toThrow(RangeError);
+    expect(() =>
+      matchPreprintsWithZScore([], seeds, { minCorpusSize: 0 })
+    ).toThrow(RangeError);
   });
 });

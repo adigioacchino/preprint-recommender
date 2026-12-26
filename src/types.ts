@@ -38,6 +38,12 @@ export interface MatchingPaper extends PreprintPaper {
   rawSimilarity: number;
   /** Rescaled similarity as a percentage (0-100) above threshold. */
   rescaledSimilarity: number;
+  /** Per-seed corpus-background z-score when z-score matching is active. */
+  zScore?: number;
+  /** Background mean cosine similarity for `closestSeed` across the batch. */
+  seedMeanSimilarity?: number;
+  /** Background std cosine similarity for `closestSeed` across the batch. */
+  seedStdSimilarity?: number;
 }
 
 /**
@@ -59,6 +65,12 @@ export interface ConfigOptions {
   maxResults?: string;
   /** Google GenAI embedding model to use (e.g., "gemini-embedding-2"). */
   embeddingModel?: string;
+  /** Minimum corpus-background z-score required to match a seed (default: 3.0). */
+  minZScore?: string | number;
+  /** Pairwise seed similarity percentile used as cosine floor (default: 0.75). */
+  floorPercentile?: string | number;
+  /** Maximum matched preprints kept per seed (default: 5; 0 = unlimited). */
+  maxMatchesPerSeed?: string | number;
   /** Whether to enable verbose logging during fetching and embedding. */
   verbose?: boolean;
 }
