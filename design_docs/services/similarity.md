@@ -2,7 +2,7 @@
 
 Source: [`src/services/similarity.ts`](../../src/services/similarity.ts)
 
-Matches embedded preprints to seed papers using dual-gate corpus-background z-scoring (with a legacy 90th-percentile pairwise cosine fallback for small corpora).
+Matches embedded preprints to seed papers using dual-regime corpus-background z-scoring (with a legacy 90th-percentile pairwise cosine fallback for small corpora).
 
 ## Overview & Functioning
 
@@ -10,30 +10,35 @@ Matches embedded preprints to seed papers using dual-gate corpus-background z-sc
 - **`getSimilarityThreshold(seedPapers, percentile = 0.9)`:** Computes cosine similarity for all unordered pairs `(i, j)` (`i < j`) of seed papers that have embeddings, sorts ascending, and returns the value at the requested `percentile` in `[0, 1)` (default: `0.9`). Throws `RangeError` for invalid percentiles or `Error` if no pairs exist.
 - **`computeSeedBackgroundStats(preprints, seedPapers)`:** Computes each embedded seed's population mean ($\mu$), population standard deviation ($\sigma$), and `maxSimilarity` over all embedded preprints in the batch.
 - **`matchPreprintsWithZScore(preprints, seedPapers, options)`:**
-  - Dual-gate matching when embedded preprints `>= minCorpusSize` (default: `20`):
-    1. **Cosine floor gate:** `cos(p, s) >= getSimilarityThreshold(seeds, floorPercentile)` (default: `0.75`). Blocks weak outliers on empty-domain days (e.g., arXiv-only Sundays).
-    2. **Outlier gate:** `z = (cos(p, s) - μ_s) / σ_s >= minZScore` (default: `3.0`). Neutralizes baseline cosine shifts between dense LLM seeds and niche bioRxiv phage seeds.
+  - Dual-regime matching when embedded preprints `>= minCorpusSize` (default: `20`):
+    1. **Primary gate:** `cos(p, s) >= getSimilarityThreshold(seeds, floorPercentile)` (default: `0.9`) **and** `z >= minZScore` (default: `3.5`). Cuts moderate-similarity noise on full weekday mixed-domain batches.
+    2. **Rescue gate:** `cos(p, s) >= getSimilarityThreshold(seeds, rescueFloorPercentile)` (default: `0.75`) **and** `z >= rescueMinZScore` (default: `5.0`). Preserves sharp extreme outliers on low-baseline niche seeds while keeping the `p75` floor protection on empty-domain days.
   - Evaluates all seeds per preprint and assigns the winning seed by **highest z-score** (tie-break: highest raw cosine similarity).
+  - Rescales displayed `rescaledSimilarity` against `Math.min(floorThreshold, rescueFloorThreshold)` so all matches remain non-negative and monotonic with cosine similarity.
   - Caps matches per seed at `maxMatchesPerSeed` (default: `5`; `0` = unlimited), keeping the highest z-score entries.
+  - Returns `rescueThreshold` alongside `threshold` in z-score mode (omitted in fallback mode).
   - Falls back cleanly to legacy global 90th-percentile cosine matching when embedded preprints `< minCorpusSize`.
 
 ## Key Exports
 
 | Symbol | Purpose |
 |---|---|
-| `DEFAULT_MIN_Z_SCORE` | `3.0` |
-| `DEFAULT_FLOOR_PERCENTILE` | `0.75` |
+| `DEFAULT_MIN_Z_SCORE` | `3.5` |
+| `DEFAULT_FLOOR_PERCENTILE` | `0.9` |
+| `DEFAULT_RESCUE_MIN_Z_SCORE` | `5.0` |
+| `DEFAULT_RESCUE_FLOOR_PERCENTILE` | `0.75` |
 | `DEFAULT_MAX_MATCHES_PER_SEED` | `5` |
 | `DEFAULT_MIN_CORPUS_SIZE_FOR_Z_SCORE` | `20` |
 | `getClosestSeed` | Returns `{ closestSeed, similarity } \| null` by raw cosine similarity |
 | `getSimilarityThreshold` | Pairwise seed cosine similarity percentile (default `0.9`) |
 | `computeSeedBackgroundStats` | Per-seed `{ seed, mean, std, maxSimilarity }` over embedded preprints |
-| `matchPreprintsWithZScore` | Dual-gate z-score matching with per-seed cap and small-corpus fallback |
+| `matchPreprintsWithZScore` | Dual-regime z-score matching with per-seed cap and small-corpus fallback |
 | `SeedBackgroundStats`, `ZScoreMatchOptions`, `ZScoreMatchResult` | Public TypeScript interfaces |
 
 ## Main Design Choices & Trade-offs
 
-- **Dual-gate z-scoring + cosine floor (calibrated empirically on `gemini-embedding-2`):** Across a stratified 260-paper Dec 18 batch (203 arXiv + 57 bioRxiv) and 33 seeds, LLM seeds averaged $\mu \approx 0.72, \sigma \approx 0.05$ while phage seeds averaged $\mu \approx 0.63, \sigma \approx 0.035$. Using population mean/std (instead of median/MAD, which ignores the bio tail in an 80/20 CS/bio batch) paired with a `p75` pairwise seed floor eliminated both mediocre hub-seed noise and empty-domain false phage hits.
+- **Dual-regime z-scoring (`p90` & `z >= 3.5`, OR `p75` & `z >= 5.0`):** In mixed cross-domain weekday corpora (~600+ papers dominated by one source such as arXiv CS/ML), low-baseline niche seeds have `mean + 3 * std < p75`, so a single `p75` + `z >= 3.0` gate degenerates to a flat `p75` cosine floor and admits 20–30+ matches/day. Raising a single floor to `p90` removes that noise but suppresses sharp 5–6.5σ outliers on low-baseline niche seeds. Pairing a tighter primary gate with an extreme-outlier rescue gate keeps daily volume manageable without losing high-z niche outliers, while preserving the `p75` empty-domain floor.
+- **Rescale against `Math.min(floorThreshold, rescueFloorThreshold)`:** Guarantees non-negative, monotonic `0–100%` display scores for both primary and rescue matches.
 - **Assign by winning z-score (not raw cosine):** Prevents a high-baseline LLM seed from stealing cross-disciplinary papers from a sharper domain seed.
 - **Per-seed match cap (`maxMatchesPerSeed = 5`):** Prevents any single seed from dominating a daily report.
 - **Self-calibrating pairwise seed floor:** Avoids hardcoded magic cosine cutoffs across embedding models or seed sets.

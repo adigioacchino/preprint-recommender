@@ -12,7 +12,7 @@ Registers a single Commander command `preprint-recommender run`:
 2. **Stage 1 — Fetch papers:** Logs the local `yyyy-mm-dd` date range from [`getPreprintDateRange`](./utils/date.md), calls [`fetchRecentPapersArxiv`](./services/arxiv.md), then pushes results from [`fetchRecentPapersBiorxiv`](./services/biorxiv.md).
 3. **Stage 2 — Load seed papers:** Calls [`loadSeedPapers`](./services/load-seed-papers.md).
 4. **Stage 3 — Embed papers:** Logs the active model and batch size (`20`), shares a single rolling 60-second `TpmWindowEntry[]` across preprint and seed calls, and embeds preprints then seed papers in batches via [`embedPapers`](./services/embedder.md) with `cli-progress` bars. Prints a single `Embedding summary:` line reporting total papers, batches, estimated total tokens, peak estimated tokens/min, pacing wait time, total retries broken down into RPM and TPM counts, and retry wait time.
-5. **Stage 4 — Match & print report:** Calls [`matchPreprintsWithZScore`](./services/similarity.md) with `minZScore` (default `3.0`), `floorPercentile` (default `0.75`), and `maxMatchesPerSeed` (default `5`). Prints a concise matching-mode summary line (and per-seed `mu`, `std`, `max` stats under `--verbose`), groups matches by `closestSeed.title`, sorts each group descending by `zScore` (or `rescaledSimilarity` in fallback mode), and prints Markdown bullets preserving `| similarity above threshold (0-100%): **XX.XX%**` while appending plain `| z-score: Z.ZZ (cos: C.CCC)` for downstream parser compatibility.
+5. **Stage 4 — Match & print report:** Calls [`matchPreprintsWithZScore`](./services/similarity.md) with dual-regime defaults: primary gate `floorPercentile` (`0.9`) and `minZScore` (`3.5`), extreme-outlier rescue gate `rescueFloorPercentile` (`0.75`) and `rescueMinZScore` (`5.0`), and `maxMatchesPerSeed` (`5`). Prints a concise matching-mode summary line (and per-seed `mu`, `std`, `max` stats under `--verbose`), groups matches by `closestSeed.title`, sorts each group descending by `zScore` (or `rescaledSimilarity` in fallback mode), and prints Markdown bullets preserving `| similarity above threshold (0-100%): **XX.XX%**` while appending plain `| z-score: Z.ZZ (cos: C.CCC)` for downstream parser compatibility.
 
 ## Key Exports
 
@@ -27,6 +27,8 @@ No library exports. Exposes the `preprint-recommender` binary (`run` subcommand)
 - `--embedding-model <model>`
 - `--min-z-score <z>`
 - `--floor-percentile <p>`
+- `--rescue-min-z-score <z>`
+- `--rescue-floor-percentile <p>`
 - `--max-matches-per-seed <n>`
 - `-v --verbose`
 

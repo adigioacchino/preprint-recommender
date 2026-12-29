@@ -18,6 +18,8 @@ import {
   DEFAULT_FLOOR_PERCENTILE,
   DEFAULT_MAX_MATCHES_PER_SEED,
   DEFAULT_MIN_Z_SCORE,
+  DEFAULT_RESCUE_FLOOR_PERCENTILE,
+  DEFAULT_RESCUE_MIN_Z_SCORE,
   matchPreprintsWithZScore,
 } from "./services/similarity.js";
 import { getPreprintDateRange } from "./utils/date.js";
@@ -67,11 +69,19 @@ program
   )
   .option(
     "--min-z-score <z>",
-    `Minimum corpus-background z-score required to match a seed (default: ${DEFAULT_MIN_Z_SCORE}).`
+    `Minimum corpus-background z-score required for the primary gate (default: ${DEFAULT_MIN_Z_SCORE}).`
   )
   .option(
     "--floor-percentile <p>",
-    `Pairwise seed similarity percentile for the cosine floor (default: ${DEFAULT_FLOOR_PERCENTILE}).`
+    `Pairwise seed similarity percentile for the primary cosine floor (default: ${DEFAULT_FLOOR_PERCENTILE}).`
+  )
+  .option(
+    "--rescue-min-z-score <z>",
+    `Minimum corpus-background z-score required for the extreme-outlier rescue gate (default: ${DEFAULT_RESCUE_MIN_Z_SCORE}).`
+  )
+  .option(
+    "--rescue-floor-percentile <p>",
+    `Pairwise seed similarity percentile for the rescue cosine floor (default: ${DEFAULT_RESCUE_FLOOR_PERCENTILE}).`
   )
   .option(
     "--max-matches-per-seed <n>",
@@ -135,6 +145,22 @@ program
     if (floorPercentile < 0 || floorPercentile >= 1) {
       console.error(
         `Error: Invalid floorPercentile value "${floorPercentile}". Expected a number in [0, 1).`
+      );
+      process.exit(1);
+    }
+    const rescueMinZScore = parseFiniteNumber(
+      config.rescueMinZScore,
+      DEFAULT_RESCUE_MIN_Z_SCORE,
+      "rescueMinZScore"
+    );
+    const rescueFloorPercentile = parseFiniteNumber(
+      config.rescueFloorPercentile,
+      DEFAULT_RESCUE_FLOOR_PERCENTILE,
+      "rescueFloorPercentile"
+    );
+    if (rescueFloorPercentile < 0 || rescueFloorPercentile >= 1) {
+      console.error(
+        `Error: Invalid rescueFloorPercentile value "${rescueFloorPercentile}". Expected a number in [0, 1).`
       );
       process.exit(1);
     }
@@ -300,19 +326,22 @@ program
     const matchResult = matchPreprintsWithZScore(preprintPapers, seedPapers, {
       minZScore,
       floorPercentile,
+      rescueMinZScore,
+      rescueFloorPercentile,
       maxMatchesPerSeed,
     });
     const {
       matches: matchingPapers,
       usedZScore,
       threshold,
+      rescueThreshold,
       seedStats: seedBgStats,
     } = matchResult;
 
     const capLabel = maxMatchesPerSeed > 0 ? `${maxMatchesPerSeed}` : "none";
     if (usedZScore) {
       console.log(
-        `Matching mode: z-score (minZScore: ${minZScore}, floor: p${Math.round(floorPercentile * 100)}=${threshold.toFixed(4)}, max/seed: ${capLabel}).`
+        `Matching mode: z-score (primary: floor p${Math.round(floorPercentile * 100)}=${threshold.toFixed(4)} & z>=${minZScore}; rescue: floor p${Math.round(rescueFloorPercentile * 100)}=${(rescueThreshold ?? threshold).toFixed(4)} & z>=${rescueMinZScore}; max/seed: ${capLabel}).`
       );
       if (verbose) {
         for (const stat of seedBgStats) {
