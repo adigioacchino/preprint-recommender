@@ -25,6 +25,8 @@ export { loadSeedPapers } from "./load-seed-papers.js";
 export {
   DEFAULT_MIN_Z_SCORE,
   DEFAULT_FLOOR_PERCENTILE,
+  DEFAULT_RESCUE_MIN_Z_SCORE,
+  DEFAULT_RESCUE_FLOOR_PERCENTILE,
   DEFAULT_MAX_MATCHES_PER_SEED,
   DEFAULT_MIN_CORPUS_SIZE_FOR_Z_SCORE,
   computeSeedBackgroundStats,

@@ -68,6 +68,14 @@ export function mergeConfig(
   if (cliOptions.floorPercentile !== undefined) {
     merged.floorPercentile = cliOptions.floorPercentile as string | number;
   }
+  if (cliOptions.rescueMinZScore !== undefined) {
+    merged.rescueMinZScore = cliOptions.rescueMinZScore as string | number;
+  }
+  if (cliOptions.rescueFloorPercentile !== undefined) {
+    merged.rescueFloorPercentile = cliOptions.rescueFloorPercentile as
+      | string
+      | number;
+  }
   if (cliOptions.maxMatchesPerSeed !== undefined) {
     merged.maxMatchesPerSeed = cliOptions.maxMatchesPerSeed as string | number;
   }

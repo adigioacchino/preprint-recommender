@@ -149,18 +149,24 @@ describe("Config Loader", () => {
         seedFolder: "./seeds",
         minZScore: 3.25,
         floorPercentile: 0.7,
+        rescueMinZScore: 5.5,
+        rescueFloorPercentile: 0.75,
         maxMatchesPerSeed: 4,
       };
 
       expect(mergeConfig(fileConfig, {})).toEqual(fileConfig);
 
       const overridden = mergeConfig(fileConfig, {
-        minZScore: "2.75",
-        floorPercentile: "0.75",
+        minZScore: "3.5",
+        floorPercentile: "0.9",
+        rescueMinZScore: "5.0",
+        rescueFloorPercentile: "0.8",
         maxMatchesPerSeed: "0",
       });
-      expect(overridden.minZScore).toBe("2.75");
-      expect(overridden.floorPercentile).toBe("0.75");
+      expect(overridden.minZScore).toBe("3.5");
+      expect(overridden.floorPercentile).toBe("0.9");
+      expect(overridden.rescueMinZScore).toBe("5.0");
+      expect(overridden.rescueFloorPercentile).toBe("0.8");
       expect(overridden.maxMatchesPerSeed).toBe("0");
     });
   });

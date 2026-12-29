@@ -1,11 +1,17 @@
 import { cosineSimilarity } from "fast-cosine-similarity";
 import type { MatchingPaper, PreprintPaper, SeedPaper } from "../types.js";
 
-/** Default minimum corpus-background z-score required to match a seed. */
-export const DEFAULT_MIN_Z_SCORE = 3.0;
+/** Default minimum corpus-background z-score required for the primary gate. */
+export const DEFAULT_MIN_Z_SCORE = 3.5;
 
-/** Default pairwise seed similarity percentile used as the absolute cosine floor. */
-export const DEFAULT_FLOOR_PERCENTILE = 0.75;
+/** Default pairwise seed similarity percentile used as the primary cosine floor. */
+export const DEFAULT_FLOOR_PERCENTILE = 0.9;
+
+/** Default minimum corpus-background z-score required for the extreme-outlier rescue gate. */
+export const DEFAULT_RESCUE_MIN_Z_SCORE = 5.0;
+
+/** Default pairwise seed similarity percentile used as the rescue cosine floor. */
+export const DEFAULT_RESCUE_FLOOR_PERCENTILE = 0.75;
 
 /** Default maximum number of matched preprints kept per seed (0 = unlimited). */
 export const DEFAULT_MAX_MATCHES_PER_SEED = 5;
@@ -21,12 +27,16 @@ export interface SeedBackgroundStats {
   maxSimilarity: number;
 }
 
-/** Options controlling dual-gate corpus-background z-score matching. */
+/** Options controlling dual-regime corpus-background z-score matching. */
 export interface ZScoreMatchOptions {
-  /** Minimum z-score required to pass the outlier gate (default: 3.0). */
+  /** Minimum z-score required for the primary gate (default: 3.5). */
   minZScore?: number;
-  /** Pairwise seed similarity percentile for the cosine floor (default: 0.75). */
+  /** Pairwise seed similarity percentile for the primary cosine floor (default: 0.9). */
   floorPercentile?: number;
+  /** Minimum z-score required for the extreme-outlier rescue gate (default: 5.0). */
+  rescueMinZScore?: number;
+  /** Pairwise seed similarity percentile for the rescue cosine floor (default: 0.75). */
+  rescueFloorPercentile?: number;
   /** Maximum matched preprints kept per seed; 0 disables capping (default: 5). */
   maxMatchesPerSeed?: number;
   /** Minimum embedded preprints required to use z-scoring before p90 fallback (default: 20). */
@@ -38,6 +48,7 @@ export interface ZScoreMatchResult {
   matches: MatchingPaper[];
   usedZScore: boolean;
   threshold: number;
+  rescueThreshold?: number;
   seedStats: SeedBackgroundStats[];
 }
 
@@ -222,14 +233,16 @@ export function computeSeedBackgroundStats(
 }
 
 /**
- * Matches preprints against seed papers using dual-gate corpus-background z-scoring:
- *   1. Absolute cosine floor (`floorPercentile` of pairwise seed similarities)
- *   2. Per-seed outlier gate (`z >= minZScore`)
+ * Matches preprints against seed papers using dual-regime corpus-background z-scoring:
+ *   1. Primary gate: `cos >= floorPercentile` (default `0.9`) AND `z >= minZScore` (default `3.5`)
+ *   2. Rescue gate: `cos >= rescueFloorPercentile` (default `0.75`) AND `z >= rescueMinZScore` (default `5.0`)
  *
- * Preprints passing both gates are assigned to the winning seed with the highest
- * z-score (tie-break: highest raw cosine similarity), then capped at
- * `maxMatchesPerSeed` per seed. When fewer than `minCorpusSize` embedded preprints
- * are available, falls back cleanly to legacy global 90th-percentile cosine matching.
+ * Preprints passing either gate are assigned to the winning seed with the highest
+ * z-score (tie-break: highest raw cosine similarity), rescaled against
+ * `Math.min(floorThreshold, rescueFloorThreshold)` so percentages remain non-negative
+ * and monotonic with cosine similarity, then capped at `maxMatchesPerSeed` per seed.
+ * When fewer than `minCorpusSize` embedded preprints are available, falls back cleanly
+ * to legacy global 90th-percentile cosine matching.
  */
 export function matchPreprintsWithZScore(
   preprints: PreprintPaper[],
@@ -238,6 +251,10 @@ export function matchPreprintsWithZScore(
 ): ZScoreMatchResult {
   const minZScore = options.minZScore ?? DEFAULT_MIN_Z_SCORE;
   const floorPercentile = options.floorPercentile ?? DEFAULT_FLOOR_PERCENTILE;
+  const rescueMinZScore =
+    options.rescueMinZScore ?? DEFAULT_RESCUE_MIN_Z_SCORE;
+  const rescueFloorPercentile =
+    options.rescueFloorPercentile ?? DEFAULT_RESCUE_FLOOR_PERCENTILE;
   const maxMatchesPerSeed =
     options.maxMatchesPerSeed ?? DEFAULT_MAX_MATCHES_PER_SEED;
   const minCorpusSize =
@@ -255,6 +272,20 @@ export function matchPreprintsWithZScore(
   ) {
     throw new RangeError(
       `Invalid floorPercentile ${floorPercentile}: must be a finite number in [0, 1).`
+    );
+  }
+  if (!Number.isFinite(rescueMinZScore)) {
+    throw new RangeError(
+      `Invalid rescueMinZScore ${rescueMinZScore}: must be a finite number.`
+    );
+  }
+  if (
+    !Number.isFinite(rescueFloorPercentile) ||
+    rescueFloorPercentile < 0 ||
+    rescueFloorPercentile >= 1
+  ) {
+    throw new RangeError(
+      `Invalid rescueFloorPercentile ${rescueFloorPercentile}: must be a finite number in [0, 1).`
     );
   }
   if (!Number.isInteger(maxMatchesPerSeed) || maxMatchesPerSeed < 0) {
@@ -297,6 +328,11 @@ export function matchPreprintsWithZScore(
   }
 
   const floorThreshold = getSimilarityThreshold(embeddedSeeds, floorPercentile);
+  const rescueFloorThreshold = getSimilarityThreshold(
+    embeddedSeeds,
+    rescueFloorPercentile
+  );
+  const rescaleFloor = Math.min(floorThreshold, rescueFloorThreshold);
   const seedStats = computeSeedBackgroundStats(embeddedPreprints, embeddedSeeds);
   const rawMatches: MatchingPaper[] = [];
 
@@ -310,11 +346,11 @@ export function matchPreprintsWithZScore(
         preprint.embedding,
         stat.seed.embedding as number[]
       );
-      if (sim < floorThreshold) {
-        continue;
-      }
       const z = stat.std > 0 ? (sim - stat.mean) / stat.std : 0;
-      if (z < minZScore) {
+      const passesPrimary = sim >= floorThreshold && z >= minZScore;
+      const passesRescue =
+        sim >= rescueFloorThreshold && z >= rescueMinZScore;
+      if (!passesPrimary && !passesRescue) {
         continue;
       }
       if (z > bestZ || (z === bestZ && sim > bestSim)) {
@@ -329,7 +365,7 @@ export function matchPreprintsWithZScore(
         ...preprint,
         closestSeed: bestStat.seed,
         rawSimilarity: bestSim,
-        rescaledSimilarity: rescaleAboveThreshold(bestSim, floorThreshold),
+        rescaledSimilarity: rescaleAboveThreshold(bestSim, rescaleFloor),
         zScore: bestZ,
         seedMeanSimilarity: bestStat.mean,
         seedStdSimilarity: bestStat.std,
@@ -341,6 +377,7 @@ export function matchPreprintsWithZScore(
     matches: capMatchesPerSeed(rawMatches, maxMatchesPerSeed, true),
     usedZScore: true,
     threshold: floorThreshold,
+    rescueThreshold: rescueFloorThreshold,
     seedStats,
   };
 }
